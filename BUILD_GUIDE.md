@@ -57,17 +57,18 @@ WebMemo/
 ├── icons/
 │   ├── icon-512.png            # 512×512 PNG 앱 아이콘 (any / maskable)
 │   └── screenshot-desktop.png  # 1264×705 PNG 데스크톱 와이드 스크린샷
-├── .gitignore                  # *.md 무시(!README.md, !CHANGELOG.md, !BUILD_GUIDE.md 예외)
+├── .gitignore                  # 비밀정보(.env, *.pem, *.key 등), 압축파일, 캐시/임시파일 제외 (프로젝트 문서는 Git 추적)
 ├── README.md                   # 5개국어 소개 문서 (Git 추적)
 ├── CHANGELOG.md                # SemVer 변경 이력 (Git 추적)
 ├── BUILD_GUIDE.md              # 이 파일 (Git 추적)
-└── [로컬 전용 D3D 문서 (*.md 무시)]
+└── [D3D 프로젝트 문서 및 감사 기록 (Git 추적)]
     ├── spec.md                 # 마스터 명세서
     ├── designs.md              # UI/UX 및 구조 설계서
     ├── IMPLEMENTATION_SUMMARY.md
     ├── DESIGN_DECISIONS.md
     ├── LESSONS_LEARNED.md
-    └── audit_roadmap.md
+    ├── audit_roadmap.md
+    └── docs/audit/             # 3-Pass 감사 및 재감사 보고서
 ```
 
 ---

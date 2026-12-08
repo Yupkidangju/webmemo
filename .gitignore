@@ -1,9 +1,23 @@
-*.md
-!README.md
-!CHANGELOG.md
-!BUILD_GUIDE.md
+# Secrets & environment files (AGENTS.md §7)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
 
-# Ignore archives
+# Archives
 *.zip
 *.tar
 *.gz
+
+# Dependencies, caches & temporary files
+node_modules/
+.cache/
+*.tmp
+*.log
+
+# OS artifacts
+.DS_Store
+Thumbs.db
