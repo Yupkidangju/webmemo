@@ -337,6 +337,7 @@ body.zen-mode .content-area {
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
+    touch-action: pan-x;
 }
 
 .tabs::-webkit-scrollbar {
@@ -367,6 +368,7 @@ body.zen-mode .content-area {
 /* [v2.6.0] 탭 드래그&드롭 시각적 피드백 */
 .tab.dragging {
     opacity: 0.4;
+    touch-action: none;
 }
 
 .tab.drag-over {

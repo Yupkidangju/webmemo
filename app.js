@@ -22,42 +22,48 @@ let wrapConf;
 // [v2.8.0] Vim 모드 동적 토글용 Compartment
 let vimConf;
 
-const CM6_DEPS = '@codemirror/state@6.7.6,@codemirror/view@6.44.2,@codemirror/language@6.13.1';
-const CM6_VIM_DEPS = `${CM6_DEPS},@codemirror/commands@6.11.2,@codemirror/search@6.7.3`;
+const CM6_BUNDLE_PATH = './vendor/cm6-bundle.js';
+
+function loadCM6BundleScript() {
+    if (window.WebMemoCM6) return Promise.resolve(window.WebMemoCM6);
+    return new Promise((resolve, reject) => {
+        const existing = document.querySelector('script[data-webmemo-cm6="1"]');
+        if (existing && existing.parentNode) {
+            existing.parentNode.removeChild(existing);
+        }
+        const script = document.createElement('script');
+        script.src = CM6_BUNDLE_PATH;
+        script.dataset.webmemoCm6 = '1';
+        script.onload = () => {
+            if (window.WebMemoCM6 && window.WebMemoCM6.EditorState && window.WebMemoCM6.EditorView) {
+                resolve(window.WebMemoCM6);
+            } else {
+                reject(new Error('CM6 bundle loaded without WebMemoCM6 export'));
+            }
+        };
+        script.onerror = () => {
+            if (script.parentNode) script.parentNode.removeChild(script);
+            reject(new Error(`Failed to load ${CM6_BUNDLE_PATH}`));
+        };
+        document.head.appendChild(script);
+    });
+}
 
 async function loadCM6() {
     if (EditorState && EditorView && Vim) return;
 
-    const state = await import("https://esm.sh/@codemirror/state@6.7.6");
-    EditorState = state.EditorState; Compartment = state.Compartment; StateEffect = state.StateEffect; EditorSelection = state.EditorSelection;
-
-    const view = await import("https://esm.sh/@codemirror/view@6.44.2?deps=@codemirror/state@6.7.6");
-    EditorView = view.EditorView; keymap = view.keymap; lineNumbers = view.lineNumbers; highlightActiveLineGutter = view.highlightActiveLineGutter; drawSelection = view.drawSelection;
-
-    const cmds = await import(`https://esm.sh/@codemirror/commands@6.11.2?deps=${CM6_DEPS}`);
-    defaultKeymap = cmds.defaultKeymap; history = cmds.history; historyKeymap = cmds.historyKeymap; indentWithTab = cmds.indentWithTab; undo = cmds.undo; redo = cmds.redo;
-
-    const langData = await import(`https://esm.sh/@codemirror/language-data@6.5.2?deps=${CM6_DEPS}`);
-    languages = langData.languages;
-
-    const search = await import("https://esm.sh/@codemirror/search@6.7.3?deps=@codemirror/state@6.7.6,@codemirror/view@6.44.2");
-    SearchCursor = search.SearchCursor;
-
-    const lang = await import("https://esm.sh/@codemirror/language@6.13.1?deps=@codemirror/state@6.7.6,@codemirror/view@6.44.2");
-    syntaxHighlighting = lang.syntaxHighlighting; defaultHighlightStyle = lang.defaultHighlightStyle; bracketMatching = lang.bracketMatching;
-
-    const ac = await import(`https://esm.sh/@codemirror/autocomplete@6.20.4?deps=${CM6_DEPS}`);
-    closeBrackets = ac.closeBrackets;
-
-    // [v2.3.0] Replit 제작 CodeMirror 6 미니맵 확장 동적 로딩
-    const minimap = await import(`https://esm.sh/@replit/codemirror-minimap@0.5.2?deps=${CM6_DEPS}`);
-    showMinimap = minimap.showMinimap;
-
-    // [v2.8.0] Replit 제작 CodeMirror 6 Vim 에뮬레이터 동적 로딩
-    const vimModule = await import(`https://esm.sh/@replit/codemirror-vim@6.4.0?deps=${CM6_VIM_DEPS}`);
-    vim = vimModule.vim;
-    Vim = vimModule.Vim;
-    getCM = vimModule.getCM; // EditorView → CodeMirror adapter
+    const cm6 = await loadCM6BundleScript();
+    ({
+        EditorState, Compartment, StateEffect, EditorSelection,
+        EditorView, keymap, lineNumbers, highlightActiveLineGutter, drawSelection,
+        defaultKeymap, history, historyKeymap, indentWithTab, undo, redo,
+        languages,
+        SearchCursor,
+        syntaxHighlighting, defaultHighlightStyle, bracketMatching,
+        closeBrackets,
+        showMinimap,
+        vim, Vim, getCM
+    } = cm6);
 
     // [v2.8.0 패치] Vim :w/:wq 커맨드 → WebMemo 네이티브 저장 브릿지
     Vim.defineEx('write', 'w', () => {
@@ -1786,12 +1792,27 @@ function renderTabs() {
             }
         });
 
-        // WAI-ARIA 키보드 내비게이션 (TAB-F014)
+        // WAI-ARIA 키보드 내비게이션 및 Shift+Alt+Arrow 순서 변경 (TAB-F002 / TAB-F014)
         tabEl.addEventListener('keydown', (e) => {
             if (e.target.closest('.tab-rename-input')) return;
             const tabEls = Array.from(tabContainer.querySelectorAll('.tab'));
             const currentPos = tabEls.indexOf(tabEl);
             if (currentPos === -1) return;
+            if (e.shiftKey && e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+                e.preventDefault();
+                const dir = e.key === 'ArrowRight' ? 1 : -1;
+                const targetIdx = currentPos + dir;
+                if (targetIdx >= 0 && targetIdx < appData.tabs.length) {
+                    const [moved] = appData.tabs.splice(currentPos, 1);
+                    appData.tabs.splice(targetIdx, 0, moved);
+                    renderTabs();
+                    saveToStorage();
+                    showStatus(t('msg-tab-reordered'));
+                    const refocusEl = tabContainer.querySelector(`.tab[data-id="${CSS.escape(tab.id)}"]`);
+                    if (refocusEl) refocusEl.focus();
+                }
+                return;
+            }
             if (e.key === 'ArrowRight') {
                 e.preventDefault();
                 tabEls[(currentPos + 1) % tabEls.length].focus();
@@ -1819,7 +1840,100 @@ function renderTabs() {
             startTabRename(tab, tabEl, titleSpan);
         });
 
-        // 탭 드래그&드롭 순서 변경 (TAB-F001 / TAB-F002 / DR-11)
+        // 탭 드래그&드롭 순서 변경 + 터치 Pointer Events 지원 (TAB-F001 / TAB-F002 / DR-11)
+        const applyTabReorder = (draggedId, targetTabId, clientX, clientY) => {
+            clearTabDragIndicators();
+            if (!draggedId || draggedId === targetTabId) return false;
+            const fromIdx = appData.tabs.findIndex((item) => item.id === draggedId);
+            const toIdx = appData.tabs.findIndex((item) => item.id === targetTabId);
+            if (fromIdx === -1 || toIdx === -1) return false;
+
+            const targetEl = tabContainer.querySelector(`.tab[data-id="${CSS.escape(targetTabId)}"]`);
+            const rect = targetEl ? targetEl.getBoundingClientRect() : { left: 0, width: 0 };
+            const useSyntheticFallback = clientX === 0 && clientY === 0;
+            const placeAfter = useSyntheticFallback ? (fromIdx < toIdx) : (rect.width > 0 ? clientX >= rect.left + rect.width / 2 : fromIdx < toIdx);
+            let insertIdx = fromIdx < toIdx ? (placeAfter ? toIdx : toIdx - 1) : (placeAfter ? toIdx + 1 : toIdx);
+            insertIdx = Math.max(0, Math.min(appData.tabs.length - 1, insertIdx));
+            if (insertIdx === fromIdx) return false;
+
+            const [moved] = appData.tabs.splice(fromIdx, 1);
+            appData.tabs.splice(insertIdx, 0, moved);
+            renderTabs();
+            saveToStorage();
+            showStatus(t('msg-tab-reordered'));
+            return true;
+        };
+
+        let touchState = null;
+        const clearTouchDrag = () => {
+            if (!touchState) return;
+            if (touchState.holdTimer) clearTimeout(touchState.holdTimer);
+            if (touchState.active) {
+                draggingTabId = null;
+                tabEl.classList.remove('dragging');
+                clearTabDragIndicators();
+            }
+            touchState = null;
+        };
+        tabEl.addEventListener('pointerdown', (e) => {
+            if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+            if (e.target.closest('.tab-close, .tab-rename-input')) return;
+            clearTouchDrag();
+            const state = {
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+                active: false,
+                hoverTabId: null,
+                holdTimer: null
+            };
+            state.holdTimer = setTimeout(() => {
+                if (!touchState || touchState !== state) return;
+                state.active = true;
+                draggingTabId = tab.id;
+                tabEl.classList.add('dragging');
+            }, 220);
+            touchState = state;
+        });
+        tabEl.addEventListener('pointermove', (e) => {
+            if (!touchState || e.pointerId !== touchState.pointerId) return;
+            if (!touchState.active) {
+                if (Math.hypot(e.clientX - touchState.startX, e.clientY - touchState.startY) > 10) {
+                    clearTouchDrag();
+                }
+                return;
+            }
+            e.preventDefault();
+            const under = document.elementFromPoint(e.clientX, e.clientY);
+            const targetEl = under ? under.closest('#tab-container .tab') : null;
+            clearTabDragIndicators();
+            if (targetEl && targetEl.dataset.id && targetEl.dataset.id !== tab.id) {
+                const targetId = targetEl.dataset.id;
+                touchState.hoverTabId = targetId;
+                const rect = targetEl.getBoundingClientRect();
+                const fromIdx = appData.tabs.findIndex((item) => item.id === tab.id);
+                const toIdx = appData.tabs.findIndex((item) => item.id === targetId);
+                const placeAfter = rect.width > 0 ? e.clientX >= rect.left + rect.width / 2 : fromIdx < toIdx;
+                targetEl.classList.add(placeAfter ? 'drag-over-right' : 'drag-over-left');
+            } else {
+                touchState.hoverTabId = null;
+            }
+        });
+        tabEl.addEventListener('pointerup', (e) => {
+            if (!touchState || e.pointerId !== touchState.pointerId) return;
+            const wasActive = touchState.active;
+            const hoverId = touchState.hoverTabId;
+            clearTouchDrag();
+            if (!wasActive) return;
+            const under = document.elementFromPoint(e.clientX, e.clientY);
+            const targetEl = under ? under.closest('#tab-container .tab') : null;
+            const finalTargetId = (targetEl && targetEl.dataset.id && targetEl.dataset.id !== tab.id) ? targetEl.dataset.id : hoverId;
+            if (finalTargetId) {
+                applyTabReorder(tab.id, finalTargetId, e.clientX, e.clientY);
+            }
+        });
+        tabEl.addEventListener('pointercancel', clearTouchDrag);
+
         tabEl.setAttribute('draggable', 'true');
         tabEl.addEventListener('dragstart', (e) => {
             draggingTabId = tab.id;
@@ -1860,26 +1974,9 @@ function renderTabs() {
             if (draggingTabId === null && types.includes('Files')) return;
             e.preventDefault();
             e.stopPropagation();
-            clearTabDragIndicators();
             const draggedId = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || draggingTabId;
             draggingTabId = null;
-            if (!draggedId || draggedId === tab.id) return;
-            const fromIdx = appData.tabs.findIndex((item) => item.id === draggedId);
-            const toIdx = appData.tabs.findIndex((item) => item.id === tab.id);
-            if (fromIdx === -1 || toIdx === -1) return;
-
-            const rect = tabEl.getBoundingClientRect();
-            const useSyntheticFallback = e.clientX === 0 && e.clientY === 0;
-            const placeAfter = useSyntheticFallback ? (fromIdx < toIdx) : (rect.width > 0 ? e.clientX >= rect.left + rect.width / 2 : fromIdx < toIdx);
-            let insertIdx = fromIdx < toIdx ? (placeAfter ? toIdx : toIdx - 1) : (placeAfter ? toIdx + 1 : toIdx);
-            insertIdx = Math.max(0, Math.min(appData.tabs.length - 1, insertIdx));
-            if (insertIdx === fromIdx) return;
-
-            const [moved] = appData.tabs.splice(fromIdx, 1);
-            appData.tabs.splice(insertIdx, 0, moved);
-            renderTabs();
-            saveToStorage();
-            showStatus(t('msg-tab-reordered'));
+            applyTabReorder(draggedId, tab.id, e.clientX, e.clientY);
         });
 
         closeBtn.addEventListener('click', (e) => {
@@ -1995,6 +2092,7 @@ function closeTab(id) {
     }
     syncUndoTabState();
     renderTabs();
+    scrollActiveTabIntoView();
     loadActiveTabContent();
     saveToStorage();
     showStatus(t('msg-tab-closed'));
@@ -2433,10 +2531,13 @@ function extractMathAndCodeForPreview(docText) {
             return `<div class="katex-placeholder" data-katex-block="${idx}"></div>`;
         });
 
-        // Extract inline math $...$ (exclude currency patterns like $10 and $20)
-        part = part.replace(/\$(?!\s)([^$\n]*?\S)\$(?!\d)/g, (match, rawFormula) => {
-            const formula = rawFormula.trim();
+        // Extract inline math $...$ (MD-F008: allow line-wrapped math without blank lines; exclude currency patterns like $10 and $20 or $10\n$20)
+        part = part.replace(/\$(?!\s)((?:[^$\n]|(?:\n(?!\s*\n)))*?\S)\$(?!\d)/g, (match, rawFormula) => {
+            const formula = rawFormula.replace(/\r?\n/g, ' ').trim();
             if (!formula) return match;
+            if (/\n/.test(rawFormula) && /^\d+(?:[.,]\d+)?(?:\s|\n)/.test(rawFormula)) {
+                return match;
+            }
             const idx = katexItems.length;
             katexItems.push({ idx, formula, displayMode: false });
             return `<span class="katex-inline-placeholder" data-katex-inline="${idx}"></span>`;
@@ -2544,11 +2645,13 @@ async function updateMarkdownPreview() {
 
         const { markdownText, katexItems, mermaidBlocks } = extractMathAndCodeForPreview(docText);
 
-        // marked 파싱 → DOMPurify 1차 살균 (SEC-F009: id 미허용 + SANITIZE_NAMED_PROPS)
+        // marked 파싱 → DOMPurify 1차 살균 (SEC-F009: id 미허용 + SANITIZE_NAMED_PROPS + user CSS 차단)
         const parsedHtml = marked.parse(markdownText);
         preview.innerHTML = DOMPurify.sanitize(parsedHtml, {
             ADD_TAGS: ['div', 'span', 'input'],
             ADD_ATTR: ['class', 'data-katex-block', 'data-katex-inline', 'data-mermaid-id', 'type', 'checked', 'disabled'],
+            FORBID_TAGS: ['style'],
+            FORBID_ATTR: ['style'],
             SANITIZE_NAMED_PROPS: true
         });
         restoreEscapedDollarsInDom(preview);
@@ -3044,7 +3147,12 @@ function setupEventListeners() {
             const href = (link.getAttribute('href') || '').trim();
             if (href.startsWith('#')) {
                 e.preventDefault();
-                const targetSlug = decodeURIComponent(href.slice(1)).toLowerCase();
+                let targetSlug = '';
+                try {
+                    targetSlug = decodeURIComponent(href.slice(1)).toLowerCase();
+                } catch (ignored) {
+                    targetSlug = href.slice(1).toLowerCase();
+                }
                 if (!targetSlug) return;
                 const heading = Array.from(preview.querySelectorAll('h1, h2, h3, h4, h5, h6'))
                     .find((h) => (h.dataset.headingSlug || '').toLowerCase() === targetSlug);
@@ -3679,12 +3787,12 @@ async function initApp(options = {}) {
 
     configureMermaidForTheme(appData.theme);
 
-    // [5차 감사 3 / GAP-10 / SEC-F010] DOMPurify 보안 훅 생명주기 1회만 등록
+    // [5차 감사 3 / GAP-10 / SEC-F010] DOMPurify 보안 훅 생명주기 1회만 등록 (SVG xlink:href 포함)
     if (typeof DOMPurify !== 'undefined' && !purifyHookRegistered) {
         DOMPurify.addHook('afterSanitizeAttributes', (node) => {
             if (node.tagName && node.tagName.toUpperCase() === 'A') {
-                const href = (node.getAttribute('href') || '').trim();
-                if (href && !href.startsWith('#')) {
+                const href = (node.getAttribute('href') || node.getAttribute('xlink:href') || '').trim();
+                if ((href && !href.startsWith('#')) || node.getAttribute('target') === '_blank') {
                     node.setAttribute('target', '_blank');
                     node.setAttribute('rel', 'noopener noreferrer');
                 }
@@ -3720,6 +3828,7 @@ async function initApp(options = {}) {
     }
 
     renderTabs();
+    scrollActiveTabIntoView();
     loadActiveTabContent();
 }
 

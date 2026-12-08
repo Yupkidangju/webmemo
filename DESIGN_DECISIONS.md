@@ -1,23 +1,21 @@
 # WebMemo Pro 설계 의사결정 기록 (DESIGN_DECISIONS.md)
 
 - **문서 상태:** 현행 기준선 (Baseline)
-- **프로젝트 버전:** `v3.0.1`
-- **기준 Git 커밋:** `fe3d1c1`
+- **프로젝트 버전:** `v3.0.3`
 - **문서 동기화 일자:** `2026-12-08`
 - **적용 표준:** `AI_IMPLEMENTATION_DOC_STANDARD.md` §7
 - **연계 문서:** `spec.md` §5, `IMPLEMENTATION_SUMMARY.md`, `LESSONS_LEARNED.md`
 
 ---
 
-## DR-01: 무번들러·무서버 순수 정적 아키텍처 + ESM CDN 로딩
-- **맥락 (Context):** 별도 Node.js 설치나 빌드 서버 없이 `index.html` 더블 클릭(`file://`)과 정적 웹 호스팅 모두에서 즉시 실행되는 로컬 메모장을 구축해야 했다.
-- **결정 (Decision):** HTML/JS/CSS 3개 코어 파일 구조를 유지하고, CodeMirror 6 패키지는 `app.js:25-57`에서 `https://esm.sh/...` 동적 `import()`로 로드하며, 보조 라이브러리(`marked`, `DOMPurify`, `localForage`, `mermaid`, `katex`)는 `index.html`의 `<script>`/`<link>` CDN(SRI 적용)으로 로드한다.
+## DR-01: 무번들러·무서버 정적 실행 + 자체 호스팅 CM6 번들 및 로컬 폰트 (`v3.0.3` 리스크 해소)
+- **맥락 (Context):** 별도 Node.js 설치나 사용자 빌드 단계 없이 `index.html` 더블 클릭(`file://`)과 GitHub Pages 정적 웹 호스팅 모두에서 즉시 실행되는 로컬 메모장을 구축해야 했으며, Turn 3에서 `esm.sh` 동적 ESM 무SRI 예외와 Google Fonts CSS UA별 무SRI 예외(`Accepted Risks #2, #3`)까지 완전히 해소하기로 결정했다.
+- **결정 (Decision):** 루트 무설치·무빌드 정적 파일 실행 구조(`index.html`, `app.js`, `styles.css`, `sw.js`)를 유지하되, CodeMirror 6 9개 핀드 패키지는 `vendor/cm6-bundle.js`(1,770,271B IIFE `WebMemoCM6`)로 사전 번들링해 커밋하고 UI/에디터 폰트(`Inter`, `JetBrains Mono`)는 `fonts/fonts.css` + 5종 `.woff2`로 자체 호스팅한다. 보조 라이브러리 7종(`marked`, `DOMPurify`, `localForage`, `mermaid`, `KaTeX` CSS+JS, `Phosphor Icons` CSS)은 `index.html`에서 `sha384` SRI 해시가 고정된 CDN으로 로드한다.
 - **대안 및 기각 사유:**
-  - *Webpack/Vite 번들링:* `npm install`과 `dist/` 빌드 단계가 필수화되어 "파일 3개 무설치 실행" 핵심 목표를 위배하므로 기각.
-  - *외부 라이브러리 벤더 파일 내장:* 다수의 CM6 의존성 수동 번들 관리 비용이 과도하여 기각.
+  - *런타임 빌드 파이프라인(Webpack/Vite) 강제:* `npm install` 없이는 실행 불가능해지므로 기각.
+  - *`esm.sh` 및 Google Fonts 유지:* 무SRI 외부 실행 및 제3자 UA 메타데이터 요청이 남으므로 `v3.0.3`에서 자체 호스팅으로 대체해 리스크를 완전 해소.
 - **결과 (Consequences):**
-  - 장점: 빌드 파이프라인 0개, 즉시 실행 가능.
-  - 단점/리스크: 최초 1회 네트워크 연결이 필요하며 `esm.sh` 동적 import는 SRI를 적용할 수 없으나 정확한 semver 버전 및 `?deps=` 파라미터로 결정적 로딩을 강제한다(`GAP-14`). Google Fonts CSS 역시 UA별 동적 응답 특성상 정적 SRI 예외로 관리한다.
+  - 런타임 외부 `esm.sh`·Google Fonts 요청 `0`건 달성, `Accepted Risks` 중 Google Fonts 무SRI 및 `esm.sh` 무SRI 2건이 완전 소멸했으며, `file://`·GitHub Pages `/webmemo/`·오프라인 PWA 모두 동일 출처 자산을 즉시 로드한다.
 
 ## DR-02: CodeMirror 5 → CodeMirror 6 마이그레이션 및 6종 `Compartment`
 - **맥락 (Context):** v1.x에서 사용한 CodeMirror 5는 모바일 터치·IME 처리·모듈 확장에서 한계가 있었고, Word Wrap/Vim/언어/읽기전용을 에디터 재생성 없이 토글해야 했다.
@@ -52,7 +50,7 @@
 
 ## DR-06: Mermaid `securityLevel: 'strict'` + 지시어 차단 + DOMPurify 2차 살균 + KaTeX `trust: false`
 - **맥락 (Context):** `mermaid`의 `securityLevel: 'loose'`는 `mermaid.render()` 내부 DOM 측정 단계에서 `DOMPurify` 2차 살균 이전에 비살균 HTML/이벤트 핸들러가 실행될 수 있는 Pre-Sanitize XSS 경계(`SEC-F002`)를 가진다. 또한 `DOMPurify@3.0.8` 구버전과 비살균 `KaTeX@0.16.28` `outerHTML` 삽입 역시 우회 위험이 있었다.
-- **결정 (Decision):** `mermaid.initialize()`를 `securityLevel: 'strict'` 및 `secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize']`로 상향하고, 렌더 전 `%%{init:...}%%` 내 보안 수준 오버라이드 지시어를 제거한다. `DOMPurify@3.5.1`로 업그레이드하여 Mermaid SVG를 `{ USE_PROFILES: { html: true, svg: true, svgFilters: true }, FORBID_TAGS: ['script', 'iframe', 'object', 'embed'] }`로 2차 살균한다. `KaTeX@0.19.1`에 `trust: false`를 명시하고 `katex.renderToString()` 결과도 `DOMPurify.sanitize(..., { USE_PROFILES: { html: true, mathMl: true, svg: true } })` 통과 후 DOM에 삽입한다. Placeholder ID는 난수 접두어를 유지한다.
+- **결정 (Decision):** `mermaid.initialize()`를 `securityLevel: 'strict'` 및 `secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize']`로 상향하고, 렌더 전 `%%{init:...}%%` 내 보안 수준 오버라이드 지시어를 제거한다. `DOMPurify@3.5.1`로 업그레이드하여 Markdown 1차 살균에서는 `FORBID_TAGS: ['style']`, `FORBID_ATTR: ['style']`, `SANITIZE_NAMED_PROPS: true`(`id` 미허용)를 적용해 사용자 CSS 주입과 DOM Clobbering(`SEC-F009`)을 차단하며, Mermaid SVG 2차 살균은 `{ USE_PROFILES: { html: true, svg: true, svgFilters: true }, FORBID_TAGS: ['script', 'iframe', 'object', 'embed'] }`로 처리한다. `KaTeX@0.19.1`에 `trust: false`를 명시하고 `katex.renderToString()` 결과도 `DOMPurify.sanitize(..., { USE_PROFILES: { html: true, mathMl: true, svg: true }, ADD_TAGS: ['annotation'], ADD_ATTR: ['encoding'] })` 통과 후 DOM에 삽입한다. Placeholder는 `data-mermaid-id`/`data-katex-block`/`data-katex-inline` 속성을 사용한다.
 - **대안 및 기각 사유:**
   - *`securityLevel: 'loose'` 유지:* Pre-Sanitize DOM 실행 위험으로 기각(`XPF-F002`).
   - *외부 `iframe sandbox` 전면 격리:* 테마 CSS 변수·KaTeX/TOC 연동을 과도하게 복잡화하므로 `'strict'` + 지시어 제거 + 최신 DOMPurify 2차 살균 조합을 채택.
@@ -120,10 +118,10 @@
 
 ## DR-16: `<meta>` CSP 적용 및 정적 인라인 스크립트/스타일 제거 (`SEC-F006`)
 - **맥락 (Context):** XSS 또는 제3자 자원 변조 시 임의 인라인 스크립트 실행과 임의 외부 도메인 데이터 유출(`connect-src`)을 막기 위한 브라우저 심층 방어가 필요하다.
-- **결정 (Decision):** `index.html`의 인라인 SW 등록 `<script>`를 `app.js`로 이관하고 정적 `style="..."` 속성을 `styles.css` 클래스로 이동한 뒤, `<meta http-equiv="Content-Security-Policy">`에 `script-src` `'self'` + 허용 CDN(인라인 스크립트 불허), `object-src 'none'`, `base-uri 'self'`, `connect-src` allowlist를 적용한다. `@phosphor-icons/web@2.1.1`은 실행 `<script>` 대신 정적 CSS 링크 + SRI로 전환한다.
+- **결정 (Decision):** `index.html`의 인라인 SW 등록 `<script>`를 `app.js`로 이관하고 정적 `style="..."` 속성을 `styles.css` 클래스로 이동한 뒤, `<meta http-equiv="Content-Security-Policy">`에 `script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com`, `object-src 'none'`, `base-uri 'self'`, `form-action 'none'`, 3개 허용 CDN(self-hosted CM6·폰트 포함) `connect-src`/`font-src` allowlist를 적용한다. 또한 Markdown 프리뷰 1차 `DOMPurify` 단계에서 `FORBID_TAGS: ['style']`, `FORBID_ATTR: ['style']`를 적용해 사용자 마크다운 CSS 주입 표면을 제거한다.
 - **대안 및 기각 사유:**
-  - *`style-src 'unsafe-inline'` 제거:* CM6, KaTeX, Mermaid SVG가 런타임에 동적 인라인 `style`을 생성하므로 현 아키텍처에서는 `'unsafe-inline'`을 Accepted Risk로 허용한다(`audit_report_1.md` §8).
-- **결과 (Consequences):** HTML 인라인 `<script>` 0건 달성 및 비인가 외부 통신/인라인 스크립트 실행을 브라우저 정책 차원에서 차단한다.
+  - *`style-src 'unsafe-inline'` 완전 제거:* 정적 GitHub Pages `<meta>` CSP에는 응답별 nonce를 동적으로 삽입할 서버가 없고, CM6(`style-mod`/`crelt`)·KaTeX·Mermaid SVG가 런타임에 동적 인라인 `<style>` 및 `style="..."` 속성을 생성하므로(Headless Chrome 무-`'unsafe-inline'` 실측 시 부팅 7건·렌더 36건 위반 발생) 라이브러리 런타임 표현용 `'unsafe-inline'` 바닥선만 최소 잔존 Accepted Risk로 유지하고 사용자 마크다운 입력 CSS는 DOMPurify로 차단한다.
+- **결과 (Consequences):** HTML 인라인 `<script>`/`style="..."` 0건, 사용자 마크다운 `<style>`/`style` 주입 0건 달성 및 비인가 외부 통신/인라인 스크립트 실행을 브라우저 정책 차원에서 차단한다.
 
 ## DR-17: 프로덕션 무번들러 유지 + 분리 회귀 테스트(`tests/`) 및 얇은 DI 심 (`XPF-F004`)
 - **맥락 (Context):** 프로덕션 무번들러·0의존성 정적 실행 원칙(`DR-01`)을 훼손하지 않으면서도 Chrome 백그라운드 IDB 오류, XSS, 복원 멱등성 등 핵심 실패 모드를 결정적으로 검증해야 한다.

@@ -3,6 +3,18 @@
 모든 프로젝트의 변경 사항은 이 파일에 기록됩니다. 본 프로젝트는 [Semantic Versioning](https://semver.org/lang/ko/) 규격을 따릅니다.
 
 ## [Unreleased]
+
+## [v3.0.3] - 2026-12-08
+### Security & Self-Hosting (Turn 3 Accepted Risks 2건 해소 · 마크다운/SVG 강화)
+- **CodeMirror 6 & 폰트 자체 호스팅 (`DR-01`, `Accepted Risks #2, #3` 해소):** `esm.sh` 동적 ESM import 및 Google Fonts 외부 요청을 완전 제거하고 `vendor/cm6-bundle.js`(1.7MB IIFE, 9개 CM6 패키지 고정 번들) 및 `fonts/fonts.css` + `Inter`/`JetBrains Mono` WOFF2 5종을 저장소에 자체 호스팅. 미사용 `katex auto-render` 제거 및 `<meta>` CSP에서 `esm.sh`/`fonts.googleapis.com`/`fonts.gstatic.com` 삭제 + `form-action 'none'` 추가.
+- **사용자 마크다운 CSS 차단 & Mermaid SVG 링크 보호 (`SEC-F010`, `Accepted Risk #1` 경계 축소):** 1차 `DOMPurify.sanitize`에 `FORBID_TAGS: ['style']`, `FORBID_ATTR: ['style']` 적용. `DOMPurify.addHook`이 `href`뿐 아니라 Mermaid SVG `xlink:href`까지 검사해 모든 외부 SVG 링크에 `target="_blank" rel="noopener noreferrer"` 부여. `privacy.html`/`README.md` 고지 최신화 및 GitHub Pages 무가공 배포용 `.nojekyll` 추가.
+
+### Fixed (Turn 3 잔여 Minor & 테스트 커버리지 공백 전수 해소)
+- **모바일 터치 탭 순서 변경 (`TAB-F002`):** `renderTabs()`에 `PointerEvent` 터치 길게 누르기(`220ms`) 드래그 재정렬 및 `Shift+Alt+ArrowLeft`/`Right` 키보드 재정렬 추가, `closeTab()`/`initApp()` `scrollActiveTabIntoView()` 보완.
+- **다중행 인라인 수식 & 앵커 방어 (`MD-F008`, `MD-F004`):** `extractMathAndCodeForPreview()`에서 빈 줄 없는 다중행 인라인 `$a \n+ b$` KaTeX 렌더링 지원(통화 `$10\n$20` 제외) 및 `#slug` `decodeURIComponent` `try/catch` 가드 적용.
+- **회귀 테스트 & 문서 동기화 (`DBG-F010`, `IMP-F015`):** `sw.js` `CACHE_NAME = 'webmemo-v3.0.3'` (`APP_SHELL` 14종 + `CDN_RESOURCES` 28종). `e2e.chrome.test.mjs`에 `Page.addScriptToEvaluateOnNewDocument` 초기 CSP 감시, `saveTimer` 수명주기 플러시, `#restore-input` `change`, 5개 테마 전체 단언, 터치 PointerEvent, Mermaid `xlink:href`, 다중행 KaTeX 검증 추가 및 `sw.test.mjs` `activate` 구캐시 삭제 단언 추가.
+
+## [v3.0.2] - 2026-12-08
 ### Security & Robustness (Turn 2 재감사 보안/안정화)
 - **DOM Clobbering · 링크 보안 · 백업 크기 경계 (`SEC-F009`, `SEC-F010`, `SEC-F011`):** Marked 1차 `DOMPurify` 살균에서 `id` 속성을 제거하고 `SANITIZE_NAMED_PROPS: true`와 `data-katex-*`/`data-mermaid-id` 속성을 사용해 `id="md-toc"` 클로버링을 차단. `DOMPurify.addHook`으로 비앵커 `<a>` 링크에 무조건 `target="_blank" rel="noopener noreferrer"` 강제, `#slug` 내부 앵커 스무스 스크롤 지원. `#restore-input` `50MB`(`MAX_RESTORE_FILE_BYTES`), `200`탭(`MAX_RESTORE_TABS`), `title<=255`/`lang<=64`, 배열 탭 거부, `shrinkSnapshotsForQuota` `hasOwnProperty` 프로토타입 가드 적용.
 

@@ -209,16 +209,17 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
         });
         chrome.browserCdp.on('Security.securityStateChanged', () => { });
 
+        await page.send('Page.addScriptToEvaluateOnNewDocument', {
+            source: `
+                window.__cspViolations = [];
+                document.addEventListener('securitypolicyviolation', (e) => {
+                    window.__cspViolations.push({ directive: e.violatedDirective, blocked: e.blockedURI });
+                });
+            `
+        });
+
         await page.send('Page.navigate', { url: `${baseUrl}/index.html` });
         await page.waitFor('window.WebMemo && window.WebMemo.getEditor() && document.querySelector(".cm-editor")', 25000);
-
-        // Listen for CSP violations inside page
-        await page.eval(`
-            window.__cspViolations = [];
-            document.addEventListener('securitypolicyviolation', (e) => {
-                window.__cspViolations.push({ directive: e.violatedDirective, blocked: e.blockedURI });
-            });
-        `);
 
         await t.test('1. Clean boot: Plain Text default, 0 init saves, SW registered on 127.0.0.1, 0 CSP/runtime errors', async () => {
             const state = await page.eval(`
@@ -353,6 +354,26 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                     pendingOffer: window.WebMemo.getDiagnostics().pendingEmergencyOffer
                 };
 
+                // (f) Real pending saveTimer flush on visibilitychange(hidden) & pagehide + Abort/TransactionInactive classification (DBG-F010)
+                const beforeFlushCount = window.WebMemo.getDiagnostics().saveCycleCount;
+                const ed = window.WebMemo.getEditor();
+                ed.dispatch({ changes: { from: 0, to: ed.state.doc.length, insert: 'Flush on hidden' } });
+                const hadTimerBeforeHidden = window.WebMemo.getDiagnostics().hasPendingSaveTimer;
+                visibility = 'hidden';
+                document.dispatchEvent(new Event('visibilitychange'));
+                await window.WebMemo.flushPendingSave();
+                const afterHiddenFlushCount = window.WebMemo.getDiagnostics().saveCycleCount;
+
+                ed.dispatch({ changes: { from: 0, to: ed.state.doc.length, insert: 'Flush on pagehide' } });
+                const hadTimerBeforePagehide = window.WebMemo.getDiagnostics().hasPendingSaveTimer;
+                window.dispatchEvent(new Event('pagehide'));
+                await window.WebMemo.flushPendingSave();
+                const afterPagehideFlushCount = window.WebMemo.getDiagnostics().saveCycleCount;
+                visibility = 'visible';
+
+                const abortClass = window.WebMemo.helpers.classifyStorageError(Object.assign(new Error('abort'), { name: 'AbortError' }));
+                const txClass = window.WebMemo.helpers.classifyStorageError(Object.assign(new Error('tx'), { name: 'TransactionInactiveError' }));
+
                 window.WebMemo.resetAdaptersForTest();
                 return {
                     cycles: [afterAdd - beforeCount, afterSwitch - afterAdd, afterClose - afterSwitch],
@@ -361,7 +382,13 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                     afterQuota,
                     whileHidden,
                     afterVisible,
-                    afterManualClick
+                    afterManualClick,
+                    hadTimerBeforeHidden,
+                    hiddenFlushDelta: afterHiddenFlushCount - beforeFlushCount,
+                    hadTimerBeforePagehide,
+                    pagehideFlushDelta: afterPagehideFlushCount - afterHiddenFlushCount,
+                    abortClass,
+                    txClass
                 };
             `);
 
@@ -389,6 +416,12 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
             assert.match(res.afterManualClick.downloads[0].filename, /^webmemo_emergency_.*\.json$/);
             assert.equal(res.afterManualClick.bannerHidden, true);
             assert.equal(res.afterManualClick.pendingOffer, false);
+            assert.equal(res.hadTimerBeforeHidden, true);
+            assert.equal(res.hiddenFlushDelta, 1, 'visibilitychange(hidden) must flush pending saveTimer');
+            assert.equal(res.hadTimerBeforePagehide, true);
+            assert.equal(res.pagehideFlushDelta, 1, 'pagehide must flush pending saveTimer');
+            assert.equal(res.abortClass, 'transient');
+            assert.equal(res.txClass, 'transient');
         });
 
         await t.test('3. IMP-F004 / DBG-F002 / DR-03: .modified preserved & History isolated across tab switches', async () => {
@@ -445,6 +478,34 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                     await window.WebMemo.actions.initApp({ skipStorageLoad: true });
                 }
 
+                // Real #restore-input change + confirmAdapter check (DBG-F010)
+                let restoreConfirmCalls = 0;
+                window.WebMemo.setAdaptersForTest({
+                    confirmAdapter: {
+                        confirm() { restoreConfirmCalls++; return true; }
+                    }
+                });
+                const restorePayload = {
+                    tabs: [{ id: 'tab_restore_1', title: 'restored.txt', content: 'from input', lang: 'Plain Text', markdownMode: false, readonly: false, isModified: false }],
+                    activeTabId: 'tab_restore_1',
+                    theme: 'white',
+                    uiLang: 'en'
+                };
+                const rInput = document.getElementById('restore-input');
+                const rDt = new DataTransfer();
+                rDt.items.add(new File([JSON.stringify(restorePayload)], 'ws.json', { type: 'application/json' }));
+                Object.defineProperty(rInput, 'files', { configurable: true, value: rDt.files });
+                rInput.dispatchEvent(new Event('change'));
+                await new Promise(r => setTimeout(r, 120));
+                const restoredTitleViaInput = window.WebMemo.getAppData().tabs[0]?.title || '';
+                window.WebMemo.resetAdaptersForTest();
+
+                // Restore 2 tabs from sanitized scenario so Test 5/7 assertions have expected state
+                window.WebMemo.getAppData().tabs = sanitized.tabs;
+                window.WebMemo.getAppData().activeTabId = sanitized.activeTabId;
+                window.WebMemo.getEditor().destroy();
+                await window.WebMemo.actions.initApp({ skipStorageLoad: true });
+
                 return {
                     xssTriggered: window.__XSS,
                     tabIds: window.WebMemo.getAppData().tabs.map(t => t.id),
@@ -453,7 +514,9 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                     mdActive: document.getElementById('btn-markdown').classList.contains('active'),
                     previewHidden: document.getElementById('preview').classList.contains('hidden'),
                     wrapChecked: document.getElementById('toggle-wordwrap').checked,
-                    vimChecked: document.getElementById('toggle-vim').checked
+                    vimChecked: document.getElementById('toggle-vim').checked,
+                    restoreConfirmCalls,
+                    restoredTitleViaInput
                 };
             `);
 
@@ -465,6 +528,8 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
             assert.equal(res.previewHidden, true);
             assert.equal(res.wrapChecked, false);
             assert.equal(res.vimChecked, false);
+            assert.equal(res.restoreConfirmCalls, 1, '#restore-input must invoke confirmAdapter when readonly/dirty tabs exist');
+            assert.equal(res.restoredTitleViaInput, 'restored.txt');
         });
 
         await t.test('5. SEC-F002 / DBG-F007 #6 / SEC-F008: Mermaid strict + directive strip, KaTeX trust:false + sanitize, codeblock $$ preserved', async () => {
@@ -526,6 +591,7 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
             assert.equal(res.mxss, undefined);
             assert.equal(res.kxss, undefined);
             assert.equal(res.hasScriptOrImgOnerror, false);
+            assert.ok(res.tocTitle.length > 0, 'DBG-F010: TOC title must be populated');
             assert.ok(res.codeEls.some((txt) => txt.includes('echo $$')), 'Codeblock $$ must be preserved verbatim');
             assert.equal(res.svgCount, 1, 'Strict Mermaid must still render valid flowchart SVG');
             assert.ok(res.katexCount >= 2, 'Both inline and block KaTeX must render');
@@ -559,6 +625,9 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
             assert.ok(res.cspEvents >= 1, 'CSP violation event must fire for inline script');
             assert.equal(res.themeBackgrounds.white, 'rgb(224, 224, 224)');
             assert.equal(res.themeBackgrounds.dark, 'rgb(77, 77, 77)');
+            assert.equal(res.themeBackgrounds.monokai, 'rgb(73, 72, 62)');
+            assert.equal(res.themeBackgrounds['solarized-light'], 'rgb(223, 216, 196)');
+            assert.equal(res.themeBackgrounds['solarized-dark'], 'rgb(11, 69, 84)');
         });
 
         await t.test('7. DBG-F006 / IMP-F003 / SEC-F007 / IMP-F006 / IMP-F007 / IMP-F009', async () => {
@@ -616,6 +685,8 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                 const zenOffMsg = document.getElementById('status-msg').textContent;
 
                 // English i18n check (no Korean in drop label, TOC, 100KB warning)
+                window.WebMemo.actions.addTab('toc_en.md', '# Hello');
+                await window.WebMemo.actions.updateMarkdownPreview();
                 const dropLabelEn = document.getElementById('content-area').getAttribute('data-drop-label');
                 const tocEn = document.querySelector('#md-toc .md-toc-title')?.textContent || '';
 
@@ -650,10 +721,11 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
             assert.equal(res.zenOff, false);
             assert.equal(res.zenOffMsg, 'Exited Zen Mode');
             assert.equal(/[가-힣]/.test(res.dropLabelEn), false);
+            assert.ok(res.tocEn.includes('Contents'), 'English TOC title must contain Contents');
             assert.equal(/[가-힣]/.test(res.tocEn), false);
         });
 
-        await t.test('8. DBG-F006: bootstrap() displays #boot-error banner when esm.sh is blocked', async () => {
+        await t.test('8. DBG-F006: bootstrap() displays #boot-error banner when self-hosted CM6 bundle is blocked', async () => {
             const { browserContextId } = await chrome.browserCdp.send('Target.createBrowserContext');
             const { targetId } = await chrome.browserCdp.send('Target.createTarget', {
                 url: 'about:blank',
@@ -664,7 +736,7 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
             await failSend('Page.enable');
             await failSend('Runtime.enable');
             await failSend('Network.enable');
-            await failSend('Network.setBlockedURLs', { urls: ['*esm.sh*'] });
+            await failSend('Network.setBlockedURLs', { urls: ['*vendor/cm6-bundle.js*'] });
             await failSend('Page.navigate', { url: `${baseUrl}/index.html` });
 
             const deadline = Date.now() + 15000;
@@ -777,6 +849,22 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                 const afterOrder = Array.from(document.querySelectorAll('#tab-container .tab')).map(el => el.querySelector('.tab-title').textContent);
                 const strayClasses = document.querySelectorAll('.tab.drag-over, .tab.drag-over-left, .tab.drag-over-right, .tab.dragging').length;
 
+                // TAB-F002: Touch PointerEvent hold-and-drag tab reorder (pointerType === 'touch')
+                const tEls = Array.from(document.querySelectorAll('#tab-container .tab'));
+                const rSrc = tEls[0].getBoundingClientRect();
+                const rDst = tEls[1].getBoundingClientRect();
+                tEls[0].dispatchEvent(new PointerEvent('pointerdown', {
+                    pointerId: 7, pointerType: 'touch', clientX: rSrc.left + rSrc.width / 2, clientY: rSrc.top + rSrc.height / 2, bubbles: true
+                }));
+                await new Promise((r) => setTimeout(r, 260));
+                tEls[0].dispatchEvent(new PointerEvent('pointermove', {
+                    pointerId: 7, pointerType: 'touch', clientX: rDst.left + rDst.width * 0.8, clientY: rDst.top + rDst.height / 2, bubbles: true, cancelable: true
+                }));
+                tEls[0].dispatchEvent(new PointerEvent('pointerup', {
+                    pointerId: 7, pointerType: 'touch', clientX: rDst.left + rDst.width * 0.8, clientY: rDst.top + rDst.height / 2, bubbles: true
+                }));
+                const afterTouchOrder = Array.from(document.querySelectorAll('#tab-container .tab')).map(el => el.querySelector('.tab-title').textContent);
+
                 return {
                     afterDropTitles,
                     mdFlagAfterDrop,
@@ -785,7 +873,8 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                     beforeOrder,
                     hoverClassesCount,
                     afterOrder,
-                    strayClasses
+                    strayClasses,
+                    afterTouchOrder
                 };
             `);
 
@@ -799,6 +888,7 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
             assert.equal(res.hoverClassesCount, 1);
             assert.deepEqual(res.afterOrder, ['main.js', 'third.txt', 'readme.md'], 'TAB-F001: Tab DnD drop must reorder tabs despite document capture drop listener');
             assert.equal(res.strayClasses, 0, 'TAB-F002: Drag classes must be cleaned up after drop');
+            assert.deepEqual(res.afterTouchOrder, ['third.txt', 'main.js', 'readme.md'], 'TAB-F002: Touch PointerEvent hold-drag must reorder tabs');
         });
 
         await t.test('11. TAB-F003..F014 & DBG-F010: Per-tab markdown/EditorState, in-place switch, inline rename, close gestures & confirm error', async () => {
@@ -963,9 +1053,9 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                     '',
                     'External [Site](https://example.com) and [Jump](#second-heading).',
                     '',
-                    '<form id="md-toc"></form>',
+                    '<form id="md-toc"></form><div style="color:red"><style>body{display:none}</style></div>',
                     '',
-                    'Inline $E=mc^2$, currency $10 and $20, escaped \\\\$100, and code \`\`$not_math$\`\`.',
+                    'Inline $E=mc^2$, multiline $a\\n+ b$, currency $10 and $20, $10\\n$20, escaped \\\\$100, and code \`\`$not_math$\`\`.',
                     '',
                     '~~~',
                     '# FakeHeadingInsideTildeFence',
@@ -980,6 +1070,7 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                     '%% 한국어 주석 유지 테스트',
                     'graph TD',
                     '    A[시작] --> B[끝]',
+                    '    click A "https://example.com" _blank',
                     '\`\`\`',
                     '',
                     '\`\`\`mermaid',
@@ -993,8 +1084,11 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                 const previewEl = document.getElementById('preview');
                 const links = Array.from(previewEl.querySelectorAll('a'));
                 const extLink = links.find(a => a.getAttribute('href') === 'https://example.com');
+                const svgExtLink = previewEl.querySelector('svg a');
                 const intLink = links.find(a => a.getAttribute('href') === '#second-heading');
                 const clobberForm = previewEl.querySelector('form[id="md-toc"]');
+                const userStyleTags = Array.from(previewEl.querySelectorAll('style')).filter(el => !el.closest('.mermaid-rendered')).length;
+                const userInlineStyleCount = Array.from(previewEl.querySelectorAll('div[style]')).filter(el => !el.closest('.katex') && !el.closest('.mermaid-rendered')).length;
                 const realTocSame = document.getElementById('md-toc') && document.getElementById('md-toc').tagName === 'NAV';
 
                 const katexCount = previewEl.querySelectorAll('.katex').length;
@@ -1030,11 +1124,15 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
                 return {
                     extTarget: extLink?.getAttribute('target'),
                     extRel: extLink?.getAttribute('rel'),
+                    svgLinkTarget: svgExtLink?.getAttribute('target'),
+                    svgLinkRel: svgExtLink?.getAttribute('rel'),
                     clobberedIdPresent: !!clobberForm,
+                    userStyleTags,
+                    userInlineStyleCount,
                     realTocSame,
                     katexCount,
                     katexAnnotations,
-                    hasCurrencyPlain: previewText.includes('$10 and $20'),
+                    hasCurrencyPlain: previewText.includes('$10 and $20') && previewText.includes('$10') && previewText.includes('$20'),
                     hasEscapedDollar: previewText.includes('escaped $100'),
                     hasCodeSpanDollar: previewText.includes('$not_math$'),
                     mermaidSvgs,
@@ -1056,10 +1154,14 @@ test('Headless Chrome E2E verification across P0, P1, and P2 audit fixes', { tim
 
             assert.equal(res.extTarget, '_blank');
             assert.equal(res.extRel, 'noopener noreferrer');
+            assert.equal(res.svgLinkTarget, '_blank', 'SEC-F010: Mermaid SVG xlink:href link must get target=_blank');
+            assert.equal(res.svgLinkRel, 'noopener noreferrer', 'SEC-F010: Mermaid SVG xlink:href link must get rel=noopener noreferrer');
             assert.equal(res.clobberedIdPresent, false, 'SEC-F009: DOM clobbering id inside #preview must be stripped');
+            assert.equal(res.userStyleTags, 0, 'User Markdown <style> tags must be forbidden by DOMPurify');
+            assert.equal(res.userInlineStyleCount, 0, 'User Markdown inline style attributes must be forbidden by DOMPurify');
             assert.equal(res.realTocSame, true);
-            assert.equal(res.katexCount, 3, 'Should render inline $x^2$, $E=mc^2$, and blockquote $$...$$');
-            assert.ok(res.katexAnnotations >= 3, 'MD-F005: KaTeX MathML <annotation encoding> must be preserved');
+            assert.equal(res.katexCount, 4, 'Should render $x^2$, $E=mc^2$, multiline $a\\n+ b$, and blockquote $$...$$');
+            assert.ok(res.katexAnnotations >= 4, 'MD-F005/F008: KaTeX MathML <annotation encoding> must be preserved');
             assert.equal(res.hasCurrencyPlain, true, 'MD-F005: currency $10 and $20 must stay literal text');
             assert.equal(res.hasEscapedDollar, true, 'MD-F005: \\\\$100 must render as $100');
             assert.equal(res.hasCodeSpanDollar, true);

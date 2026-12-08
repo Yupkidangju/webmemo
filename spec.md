@@ -1,11 +1,10 @@
 # WebMemo Pro 마스터 명세서 (spec.md)
 
 - **문서 상태:** 현행 기준선 (Baseline)
-- **프로젝트 버전:** `v3.0.1`
-- **기준 Git 커밋:** `fe3d1c1` (`fix(v3.0.1): improve drag&drop extension support and eliminate UI thrashing`)
+- **프로젝트 버전:** `v3.0.3`
 - **문서 동기화 일자:** `2026-12-08`
 - **적용 표준:** `AGENTS.md` (D3D Protocol v1.4), `AI_IMPLEMENTATION_DOC_STANDARD.md`, `AI_CODING_STANDARD.md`
-- **참조 소스 파일:** `index.html` (268줄), `app.js` (2,835줄), `styles.css` (1,112줄), `sw.js` (120줄), `manifest.json` (52줄), `privacy.html` (98줄), `.gitignore` (9줄), `icons/icon-512.png`, `icons/screenshot-desktop.png`, `tests/` (3종 회귀 테스트)
+- **참조 소스 파일:** `index.html` (282줄), `app.js` (3,962줄), `styles.css` (1,394줄), `sw.js` (141줄), `manifest.json` (52줄), `privacy.html` (95줄), `fonts/fonts.css` (39줄 + 5 WOFF2), `vendor/cm6-bundle.js` (76줄, 1,770,271B), `icons/icon-512.png`, `icons/screenshot-desktop.png`, `tests/` (3종 회귀 테스트)
 
 ---
 
@@ -28,7 +27,7 @@
 | 항목 | 값 | 비고 / 근거 |
 | --- | --- | --- |
 | **프로젝트명** | WebMemo Pro (`WebMemo`) | `manifest.json:2-3`, `index.html:9, 69` |
-| **버전** | `v3.0.1` | `CHANGELOG.md:5`, 최근 커밋 `fe3d1c1` |
+| **버전** | `v3.0.3` | `CHANGELOG.md`, `sw.js` (`webmemo-v3.0.3`) |
 | **개발사 / 문의** | `YupSoft` / `yupkidangju@gmail.com` | `privacy.html:48, 56` |
 | **실행 환경** | 브라우저 기반 무서버·무설치 정적 SPA / PWA | `index.html`, `sw.js`, `manifest.json` |
 | **저장소 유형** | 단일 루트 정적 웹 프로젝트 (`node_modules`/번들러 없음) | `.gitignore`, `BUILD_GUIDE.md` |
@@ -61,7 +60,7 @@
 
 ## 4. 비목표 (Non-Goals)
 
-현재 `v3.0.1` 코드베이스 기준 명시적 비목표:
+현재 `v3.0.3` 코드베이스 기준 명시적 비목표:
 1. **백엔드 서버 및 클라우드 동기화 없음:** 계정 로그인, 원격 DB 저장, 실시간 협업 편집은 제공하지 않는다 (`privacy.html` 무수집 정책).
 2. **프로덕션 번들러/트랜스파일러 파이프라인 없음:** npm 패키지 설치, Webpack/Vite/Rollup 빌드, TypeScript 컴파일 단계를 두지 않는다. *(단, 프로덕션 런타임과 분리된 `tests/` 회귀 테스트 스위트는 허용한다 — `DR-17`)*
 3. **로컬 타임머신 복원 UI 미구현:** `webmemo_snapshots` 키에 탭별 최근 10개 스냅샷을 자동 기록·정리하나, 사용자가 과거 리비전을 탐색·복원하는 UI 모달은 현재 범위 밖이다 (`audit_roadmap.md` Phase 6 후보).
@@ -75,7 +74,7 @@
 
 | ID | 결정 내용 | 근거 문서 |
 | --- | --- | --- |
-| `DR-01` | 번들러·서버 없는 순수 정적 3코어 파일 + `esm.sh` 동적 ESM 로딩 | `DESIGN_DECISIONS.md#dr-01` |
+| `DR-01` | 번들러·서버 없는 순수 정적 실행 + 자체 호스팅 CodeMirror 6 클래식 번들(`vendor/cm6-bundle.js`) 및 로컬 폰트(`fonts/`) | `DESIGN_DECISIONS.md#dr-01` |
 | `DR-02` | CodeMirror 6 채택 및 6종 `Compartment`(`languageConf`, `readOnlyConf`, `themeConf`, `fontConf`, `wrapConf`, `vimConf`) 런타임 재구성 | `DESIGN_DECISIONS.md#dr-02` |
 | `DR-03` | 탭 전환 시 `tabEditorStates` 메모리 캐시(`Map`) 또는 `EditorState.create()`로 탭별 Undo·커서 격리 및 History Bleed 차단 | `DESIGN_DECISIONS.md#dr-03` |
 | `DR-04` | `localForage`(IndexedDB `'WebMemoPro'/'workspace_data'`) 사용 및 `FileSystemFileHandle` Structured Clone 저장 | `DESIGN_DECISIONS.md#dr-04` |
@@ -90,7 +89,7 @@
 | `DR-13` | `app.js` 내 HTTPS/`localhost` Service Worker(`sw.js`) 등록 + `new URL()` 정확 allowlist 캐싱 | `DESIGN_DECISIONS.md#dr-13` |
 | `DR-14` | `100,000`자 초과 마크다운 프리뷰 차단 + 직렬 저장 복구 큐 + 백그라운드 자동 다운로드 전면 금지 & 포그라운드 복구 배너 | `DESIGN_DECISIONS.md#dr-14` |
 | `DR-15` | `beforeprint`/`afterprint` `<pre>` 주입 평문 인쇄 + `@media print` `height: auto; overflow: visible` | `DESIGN_DECISIONS.md#dr-15` |
-| `DR-16` | `<meta>` CSP 적용, HTML 인라인 `<script>`/`style` 제거 (`style-src 'unsafe-inline'` Accepted Risk 관리) | `DESIGN_DECISIONS.md#dr-16` |
+| `DR-16` | `<meta>` CSP(`form-action 'none'` 포함) 적용, HTML 인라인 `<script>`/`style` 제거, 마크다운 사용자 `<style>`/`style` 차단 | `DESIGN_DECISIONS.md#dr-16` |
 | `DR-17` | 프로덕션 무번들러 유지 + 분리 회귀 테스트(`tests/`) 및 얇은 DI 어댑터/진단 심 (`window.WebMemo`) | `DESIGN_DECISIONS.md#dr-17` |
 
 ---
@@ -136,9 +135,9 @@
 | **HTTPS / PWA 설치형** | HTTPS 호스팅 URL 또는 설치된 PWA(`start_url: "./index.html"`) | 최초 로드 후 `sw.js` Cache Storage(`webmemo-v3.0.2`) 저장 | `showOpenFilePicker`, `showSaveFilePicker`, `getAsFileSystemHandle()` 전체 동작 | 활성 (`Network First + Cache Fallback`) |
 
 ### Service Worker (`sw.js`) 수명주기
-1. `install`: `CACHE_NAME = 'webmemo-v3.0.2'` 오픈 → `APP_SHELL` 7개(`privacy.html` 포함) 필수 캐싱(`addAll`) → `CDN_RESOURCES` 29개(`dompurify@3.5.1`, `katex@0.19.1` 및 `.woff2` 20종, `@phosphor-icons/web@2.1.1` CSS/woff2 포함) 병렬 캐싱(`Promise.allSettled`) → `self.skipWaiting()`.
+1. `install`: `CACHE_NAME = 'webmemo-v3.0.3'` 오픈 → `APP_SHELL` 14개(`privacy.html`, `vendor/cm6-bundle.js`, `fonts/fonts.css`, 5종 `fonts/*.woff2` 포함) 필수 캐싱(`addAll`) → `CDN_RESOURCES` 28개(`dompurify@3.5.1`, `katex@0.19.1` 및 `.woff2` 20종, `@phosphor-icons/web@2.1.1` CSS/woff2 포함) 병렬 캐싱(`Promise.allSettled`) → `self.skipWaiting()`.
 2. `activate`: `CACHE_NAME`과 다른 이전 캐시 키 전부 삭제 → `self.clients.claim()`.
-3. `fetch`: `request.method === 'GET'`이고 `new URL(request.url)` 기준 `url.origin === self.location.origin` 또는 `url.protocol === 'https:' && ALLOWED_CDN_HOSTS.has(url.hostname)`인 요청에 대해 `fetch(request)` 시도 → `isCacheableResponse()`(`response.ok`, `type === 'basic'|'cors'`, 스크립트/CSS/폰트/ESM 요청 시 `text/html` 차단) 통과 시 `event.waitUntil(cache.put(request, clone))` 수행 후 반환, 네트워크 실패 시 `caches.match(request)` 반환, 캐시 미스 시 `503 Service Unavailable` (`'Offline - Resource not found'`) 반환.
+3. `fetch`: `request.method === 'GET'`이고 `new URL(request.url)` 기준 `url.origin === self.location.origin` 또는 `url.protocol === 'https:' && ALLOWED_CDN_HOSTS.has(url.hostname)`(`cdn.jsdelivr.net`, `cdnjs.cloudflare.com`, `unpkg.com`)인 요청에 대해 `fetch(request)` 시도 → `isCacheableResponse()`(`response.ok`, `type === 'basic'|'cors'`, 스크립트/CSS/폰트 요청 시 `text/html` 차단) 통과 시 `event.waitUntil(cache.put(request, clone))` 수행 후 반환, 네트워크 실패 시 `caches.match(request)` 반환, 캐시 미스 시 `503 Service Unavailable` (`'Offline - Resource not found'`) 반환.
 
 ---
 
@@ -146,10 +145,13 @@
 
 ```text
 d:\web\webmemo\
-├── index.html                  # 289줄 (18,171B) - 앱 쉘 HTML, <meta> CSP, 8종 CDN+SRI, WAI-ARIA 탭/모달/리사이저
-├── app.js                      # 3,853줄 (158,848B) - i18n(5×101), 탭 DnD/인라인이름/상태캐시, 마크다운/KaTeX/Mermaid/TOC, 직렬 저장 큐/복구, SW 등록
-├── styles.css                  # 1,392줄 (30,881B) - 5종 테마 AA 대비/포커스링/인쇄/모바일 스택/TOC 드로어/확인모달 백드롭
-├── sw.js                       # 139줄 (5,702B) - PWA Service Worker (webmemo-v3.0.2, 29개 CDN+KaTeX 폰트, new URL() allowlist)
+├── index.html                  # 282줄 (17,577B) - 앱 쉘 HTML, <meta> CSP, 7종 CDN+SRI, WAI-ARIA 탭/모달/리사이저
+├── app.js                      # 3,962줄 (163,392B) - 85개 최상위 함수, i18n(5×101), 탭 DnD(마우스+터치)/인라인이름/상태캐시, 마크다운/KaTeX/Mermaid/TOC, 직렬 저장 큐/복구, SW 등록
+├── styles.css                  # 1,394줄 (30,932B) - 5종 테마 AA 대비/포커스링/인쇄/모바일 스택/TOC 드로어/확인모달 백드롭
+├── sw.js                       # 141줄 (5,850B) - PWA Service Worker (webmemo-v3.0.3, APP_SHELL 14 + CDN 28, new URL() allowlist)
+├── fonts/                      # 자체 호스팅 Inter(400/500/600) & JetBrains Mono(400/500) fonts.css + 5 WOFF2
+├── vendor/cm6-bundle.js        # 76줄 (1,770,271B) - 자체 호스팅 CodeMirror 6 + language-data + Vim + Minimap IIFE 번들
+├── .nojekyll                   # GitHub Pages Jekyll 비활성화 마커
 ├── manifest.json               # 52줄 (1,512B) - PWA 매니페스트 (PWABuilder/Store 규격)
 ├── privacy.html                # 98줄 (4,792B) - 한/영 개인정보처리방침 (제3자 CDN 고지 포함)
 ├── tests/                      # 무의존성 회귀 테스트 스위트 (static-contracts, sw, e2e.chrome)
@@ -204,10 +206,10 @@ d:\web\webmemo\
 ### 10.1 마크다운 + Mermaid + KaTeX 9단계 렌더링 파이프라인 (`updateMarkdownPreview`)
 - **사전 가드:** `currentToken = ++renderToken`. 활성 탭 `markdownMode === false`이면 `#preview`/`#panel-resizer`/`#md-toc` 숨김 후 종료. `docText.length > 100000`이고 해당 탭이 강제 미리보기(`forcedPreviewTabIds`) 미활성 상태이면 `.preview-large-warning` 안내 카드와 `#btn-force-preview` 버튼을 표시하고 TOC를 숨긴다.
 - **0단계 (코드블록/인라인코드/`\$` 보호):** 펜스 코드블록(`` ``` `` 및 `~~~`), 4칸 들여쓰기 코드블록, 다중 백틱 인라인 스팬(`` (`+)([\s\S]*?)\1 ``)을 `<!--cb-ph-{i}-->`/`<!--ic-ph-{i}-->`로 치환하고, 이스케이프 달러 `\$`를 `WEBMEMO_ESC_DOLLAR_TOKEN`으로 치환해 보호한다.
-- **1단계 (KaTeX 블록·인라인 수식 분리):** `marked.parse()` 이전에 `$$...$$`(인용문 `> ` 접두사 제거 포함)를 `<span data-katex-block="{id}" class="katex-placeholder"></span>`로, 통화 표기(`$10 and $20`)를 제외한 `$...$` 인라인 수식을 `<span data-katex-inline="{id}" class="katex-inline-placeholder"></span>`로 추출해 `breaks: true`의 `<br>` 삽입을 원천 차단한다.
-- **2단계 (코드 복원):** 인라인 코드 → 코드블록 순으로 함수형 치환(`() => ph.content`)을 사용해 코드 내 `$$` 리터럴이 단일 `$`로 축약되지 않고 온전히 보존되도록 복원.
-- **3단계 (Mermaid 블록 분리):** `/^[ ]{0,3}```mermaid\s*\n([\s\S]*?)^[ ]{0,3}```/gm`를 난수 속성 `<div data-mermaid-id="{id}" class="mermaid-placeholder"></div>`로 추출(`mermaidBlocks`).
-- **4단계 (Marked + DOMPurify 1차 살균):** `marked.parse(processedText)` 결과를 `DOMPurify.sanitize(parsedHtml, { ADD_TAGS: ['div', 'span'], ADD_ATTR: ['class', 'data-katex-block', 'data-katex-inline', 'data-mermaid-id'], SANITIZE_NAMED_PROPS: true })`로 살균 후 `preview.innerHTML` 삽입 (`id` 충돌에 의한 앱 UI DOM 섀도잉 차단).
+- **1단계 (KaTeX 블록·인라인 수식 분리):** `marked.parse()` 이전에 `$$...$$`(인용문 `> ` 접두사 제거 포함)를 `<div data-katex-block="{idx}" class="katex-placeholder"></div>`로, 통화 표기(`$10 and $20`, `$10\n$20`)를 제외한 단일행·다중행(빈 줄 제외) `$...$` 인라인 수식을 `<span data-katex-inline="{idx}" class="katex-inline-placeholder"></span>`로 추출해 `breaks: true`의 `<br>` 삽입을 원천 차단한다.
+- **2단계 (코드 복원):** 인라인 코드 → 코드블록 순으로 함수형 치환(`() => inlinePhs[i].content`, `() => codePhs[i].content`)을 사용해 코드 내 `$$` 리터럴이 단일 `$`로 축약되지 않고 온전히 보존되도록 복원.
+- **3단계 (Mermaid 블록 분리):** 펜스 스캐너 `splitFencedBlocksForPreview()`로 추출한 Mermaid 블록을 순번 속성 `<div data-mermaid-id="{idx}" class="mermaid-placeholder"></div>`로 배치(`mermaidBlocks`).
+- **4단계 (Marked + DOMPurify 1차 살균):** `marked.parse(processedText)` 결과를 `DOMPurify.sanitize(parsedHtml, { ADD_TAGS: ['div', 'span', 'input'], ADD_ATTR: ['class', 'data-katex-block', 'data-katex-inline', 'data-mermaid-id', 'type', 'checked', 'disabled'], FORBID_TAGS: ['style'], FORBID_ATTR: ['style'], SANITIZE_NAMED_PROPS: true })`로 살균 후 `preview.innerHTML` 삽입 (사용자 마크다운 CSS 주입 및 `id` 충돌 기반 앱 UI DOM 섀도잉 차단).
 - **5단계 (Mermaid 지시어 차단 + CJK 전처리 + LRU 캐시 + `strict` SVG 렌더링):** `sanitizeMermaidDirectives()`로 `%%{init:...}%%` 내 `securityLevel`/`secure` 재정의 지시어를 제거하고, `%%` 선행 주석·지시어를 건너뛴 `preprocessMermaidCJK()` 적용 후 LRU 캐시(`mermaidSvgCache`, 최대 50건) 조회. 미스 시 `mermaid.render('mermaid-svg-' + block.id, processedCode)` 실행 후 `try/finally`에서 `document.body`에 남은 임시 `dmermaid-svg-*`/`mermaid-svg-*` 요소 즉시 제거.
 - **6단계 (레이스 검증 + DOMPurify 2차 살균):** `if (currentToken !== renderToken) return;` 검증 후 `DOMPurify.sanitize(svg, { USE_PROFILES: { html: true, svg: true, svgFilters: true }, FORBID_TAGS: ['script', 'iframe', 'object', 'embed'] })`로 2차 살균. 오류 시 DOM API(`document.createElement` + `textContent`)로 `.mermaid-error` 박스 출력.
 - **7단계 (KaTeX 블록·인라인 복원):** `if (currentToken !== renderToken) return;` 후 `katex.renderToString(..., { throwOnError: false, trust: false })` 결과를 `DOMPurify.sanitize(..., { USE_PROFILES: { html: true, mathMl: true, svg: true }, ADD_TAGS: ['annotation'], ADD_ATTR: ['encoding'] })`로 살균해 `placeholder.replaceWith(...)`로 교체. 이후 텍스트 노드 내 `WEBMEMO_ESC_DOLLAR_TOKEN`을 리터럴 `$`로 복원.
@@ -233,7 +235,7 @@ d:\web\webmemo\
 - **열기 (`handleOpenFile`) 및 초기 빈 탭 대체:** `window.showOpenFilePicker(fileOptions)` 지원 시 `multiple: true` 또는 핸들 포함 오픈(`handle.isSameEntry` 중복 파일은 기존 탭으로 전환, 수정 없는 유일한 초기 빈 기본 탭은 첫 파일 오픈 시 대체). 미지원 시 동적 `<input type="file" multiple accept=".txt,.md,.json,.js,.html,.css,.py,.c,.cpp,.rs,.cs,.java,.sql">` + `FileReader`. (`fileOptions` 13종은 파일 선택기 필터 기본 목록으로 유지하고, DropZone의 32종 `textExtensions`는 드래그&드롭 포용 범위로 의도적 분리 유지.)
 - **구문 자동 감지 (`autoDetectSyntax(filename, { skipSave = false, tab = null } = {})`):** 닷파일(`.gitignore`, `.cursor`) 또는 무확장자(`Makefile`)는 확장자 토큰 매칭 실패 시 `'Plain Text'`로 안전 fallback하며, `#lang-select`와 `loadActiveTabContent()`는 `l.alias`까지 허용한다. 비활성 탭 이름 변경 시에도 해당 `tab.lang` 및 `tab.markdownMode`를 동기화한다.
 - **인라인 탭 이름 변경 및 `tab.handle` 분리 (`TAB-F010`, `TAB-F011`):** 비활성/활성 `.tab` 더블클릭(`.tab-close` 제외) 시 인라인 `<input>`으로 이름을 변경하며 OS 금지문자(`[\\/:*?"<>|]`)를 `_`로 치환한다. `tab.handle`이 연결된 탭의 이름이 `tab.handle.name`과 달라지면 `tab.handle = null`, `tab.isModified = true`로 분리하여 다음 저장 시 `showSaveFilePicker`로 새 파일 저장을 유도한다.
-- **저장 (`handleSaveFile(saveAs)` → `Promise<boolean>`):** `clearTimeout(window.saveTimer)` 후 `activeTab.readonly`가 `false`이고 `isDefaultTabTitle(suggestedName)` 일치 시 `prompt(t('prompt-save-name'), 'untitled.txt')` 및 OS 금지문자 치환(`readonly` 탭은 제목·언어·핸들을 변경하지 않고 기존 핸들 또는 사본 다운로드만 허용). `showSaveFilePicker` 지원 시 기존 `handle`의 `typeof handle.queryPermission === 'function'` 가드 후 `queryPermission`/`requestPermission` 확인 및 `createWritable()` 덮어쓰기. 미지원 시 `downloadAdapter`로 Blob 다운로드. 실제 저장/다운로드 완료 시 `true`, 사용자 취소/오류 시 `false` 반환.
+- **저장 (`handleSaveFile(saveAs)` → `Promise<boolean>`):** `activeTab.readonly === true`이면 `clearTimeout`·프롬프트·파일 피커·상태 변경 없이 즉시 `msg-readonly-locked`를 표시하고 `false`를 반환한다. `clearTimeout(window.saveTimer)` 후 `isDefaultTabTitle(suggestedName)` 일치 시 `prompt(t('prompt-save-name'), 'untitled.txt')` 및 OS 금지문자 치환. `showSaveFilePicker` 지원 시 기존 `handle`의 `typeof handle.queryPermission === 'function'` 가드 후 `queryPermission`/`requestPermission` 확인 및 `createWritable()` 덮어쓰기. 미지원 시 `downloadAdapter`로 Blob 다운로드. 실제 저장/다운로드 완료 시 `true`, 사용자 취소/오류 시 `false` 반환.
 - **DropZone vs 탭 DnD (`document` capture `drop` + `.tab` DnD):**
   - `draggingTabId !== null`이거나 `e.dataTransfer.types`에 `'Files'`가 없으면 `document` capture `drop`이 `stopPropagation()` 없이 즉시 반환해 `.tab` 드래그 재정렬이 정상 동작한다.
   - 파일 드롭 시 동기 루프에서 모든 `item.getAsFileSystemHandle()`/`getAsFile()`을 선행 수집한 뒤 `Promise.all`로 일괄 로드하고, `isSameEntry` 중복 체크 및 `addTabsBatch()`로 단일 렌더·단일 저장 사이클만 실행한다.
@@ -265,7 +267,7 @@ interface TabItem {
   handle: FileSystemFileHandle | null;     // File System Access API 핸들 (IndexedDB Structured Clone)
   scrollTop?: number;                      // 탭 전환 시 보존되는 cm.scrollDOM.scrollTop
   previewScrollTop?: number;               // 탭 전환 시 보존되는 #preview.scrollTop
-  selection?: { anchor: number; head: number }; // 탭 전환 시 보존되는 커서/선택 영역
+  // 주: 커서/선택 영역 및 Undo/Redo 히스토리는 인메모리 tabEditorStates Map(DR-03)으로만 보존(IndexedDB 직렬화 제외)
 }
 
 interface AppData {
@@ -498,17 +500,18 @@ python -m http.server 8080
 
 ## 17. 보안 및 구현 경계
 
-1. **SRI (Subresource Integrity) 및 CSP (`DR-16`):**
-   - `marked@15.0.6`, `dompurify@3.5.1`, `mermaid@11.12.3`, `katex@0.19.1` JS/CSS/`auto-render`, `localforage@1.10.0`, `@phosphor-icons/web@2.1.1/src/regular/style.css` **8개 정적 리소스**에 `sha384` 해시 + `crossorigin="anonymous"` 적용. `esm.sh` 9개 동적 모듈은 정확한 semver + `?deps=` 고정.
-   - `index.html` 내 인라인 `<script>` 0건(SW 등록은 `app.js`로 이관), 정적 인라인 `style="..."` 제거, `<meta http-equiv="Content-Security-Policy">` 적용(`style-src 'unsafe-inline'` 및 Google Fonts SRI 예외는 트레이드오프로 관리).
+1. **SRI (Subresource Integrity), 자체 호스팅 및 CSP (`DR-01`, `DR-16`):**
+   - `marked@15.0.6`, `dompurify@3.5.1`, `mermaid@11.12.3`, `katex@0.19.1` JS/CSS, `localforage@1.10.0`, `@phosphor-icons/web@2.1.1/src/regular/style.css` **7개 활성 정적 CDN 리소스**에 `sha384` 해시 + `crossorigin="anonymous"` 적용 (`auto-render` 제거).
+   - CodeMirror 6(9모듈) 및 `Inter`/`JetBrains Mono` WOFF2 폰트(`fonts/`)는 `vendor/cm6-bundle.js`와 `fonts/fonts.css`로 자체 호스팅하여 외부 `esm.sh`·`fonts.googleapis.com`·`fonts.gstatic.com` 의존성 및 무SRI 예외를 제거했다.
+   - `index.html` 내 인라인 `<script>` 0건, 정적 인라인 `style="..."` 0건, `<meta http-equiv="Content-Security-Policy">`에 `script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com`, `object-src 'none'`, `base-uri 'self'`, `form-action 'none'` 적용.
 2. **이중 살균 (Double-Sanitize) 및 Mermaid `strict` 경계 (`DR-06`):**
-   - 1차: `marked.parse()` HTML을 `DOMPurify.sanitize(..., { ADD_TAGS: ['div'], ADD_ATTR: ['id', 'class'] })`로 살균.
+   - 1차: `marked.parse()` HTML을 `DOMPurify.sanitize(..., { ADD_TAGS: ['div', 'span', 'input'], ADD_ATTR: ['class', 'data-katex-block', 'data-katex-inline', 'data-mermaid-id', 'type', 'checked', 'disabled'], FORBID_TAGS: ['style'], FORBID_ATTR: ['style'], SANITIZE_NAMED_PROPS: true })`로 살균(`id` 속성 미허용으로 DOM Clobbering 차단 + 사용자 CSS 주입 차단).
    - Mermaid: `securityLevel: 'strict'`, `secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize']` 적용 및 `sanitizeMermaidDirectives()`로 `%%{init}%%` 보안 오버라이드 사전 제거.
    - 2차: Mermaid가 생성한 SVG를 `DOMPurify.sanitize(svg, { USE_PROFILES: { html: true, svg: true, svgFilters: true }, FORBID_TAGS: ['script', 'iframe', 'object', 'embed'] })`로 재살균.
-   - KaTeX: `trust: false` 명시 및 `katex.renderToString()` 출력을 `DOMPurify.sanitize(..., { USE_PROFILES: { html: true, mathMl: true, svg: true } })`로 살균 후 DOM 삽입.
+   - KaTeX: `trust: false` 명시 및 `katex.renderToString()` 출력을 `DOMPurify.sanitize(..., { USE_PROFILES: { html: true, mathMl: true, svg: true }, ADD_TAGS: ['annotation'], ADD_ATTR: ['encoding'] })`로 살균 후 DOM 삽입.
    - 에러 메시지(`err.message`, `e.message`)는 `document.createElement` + `textContent`로 안전 삽입.
-3. **외부 링크 `window.opener` 차단:** `DOMPurify.addHook('afterSanitizeAttributes', ...)`를 `purifyHookRegistered` 가드로 생명주기 1회만 등록해 모든 `target="_blank"` `<a>`에 `rel="noopener noreferrer"` 강제.
-4. **DOM Clobbering 방지:** Mermaid/KaTeX placeholder ID에 `Math.random().toString(36).substring(2, 11)` 난수 접두 사용.
+3. **외부 링크 `window.opener` 차단 (`SEC-F010`):** `DOMPurify.addHook('afterSanitizeAttributes', ...)`를 `purifyHookRegistered` 가드로 생명주기 1회만 등록해 `href`뿐 아니라 Mermaid SVG `xlink:href`까지 포함한 모든 비-`#` 외부 `<a>` 링크에 `target="_blank" rel="noopener noreferrer"` 강제.
+4. **DOM Clobbering 방지 (`SEC-F009`):** `id` 속성 허용을 제거하고 `data-mermaid-id`, `data-katex-block`, `data-katex-inline`, `data-heading-slug` 속성 및 `SANITIZE_NAMED_PROPS: true`로 전환해 `#md-toc`·`window` 전역 프로퍼티 섀도잉을 차단한다.
 5. **DOM-XSS 차단:** `renderTabs()`, `#confirm-msg`, `#md-toc`, 평문 인쇄 `<pre>`, 에러 박스에 `innerHTML`/`outerHTML` 보간 대신 `textContent` 및 `document.createElement` 사용. CSS 셀렉터 조회는 `CSS.escape()`, `snapshots`는 `Object.create(null)` 사용.
 6. **ReadOnly 경계 보강 (`SEC-F007`):** Core `EditorState.transactionFilter`로 `activeTab.readonly` 상태에서 모든 `docChanged` 트랜잭션을 차단하며, `btn-undo`, `btn-redo`, `btn-cut`, `btn-paste`, `btn-replace`, `btn-replace-all`, 탭 이름 변경(`dblclick`), `#lang-select` 변경, 한글 Vim 프록시에 앱 수준 가드 적용.
 

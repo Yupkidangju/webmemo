@@ -1,9 +1,9 @@
 // WebMemo Pro Service Worker
 // PWA 오프라인 캐싱 전략: Network First + Cache Fallback (정확 호스트 allowlist + 응답 검증)
 
-const CACHE_NAME = 'webmemo-v3.0.2';
+const CACHE_NAME = 'webmemo-v3.0.3';
 
-// 핵심 앱 파일 (앱 쉘)
+// 핵심 앱 파일 (앱 쉘 + 셀프호스팅 CM6 번들 및 폰트)
 const APP_SHELL = [
     './',
     './index.html',
@@ -11,7 +11,14 @@ const APP_SHELL = [
     './styles.css',
     './manifest.json',
     './privacy.html',
-    './icons/icon-512.png'
+    './icons/icon-512.png',
+    './vendor/cm6-bundle.js',
+    './fonts/fonts.css',
+    './fonts/inter-latin-400-normal.woff2',
+    './fonts/inter-latin-500-normal.woff2',
+    './fonts/inter-latin-600-normal.woff2',
+    './fonts/jetbrains-mono-latin-400-normal.woff2',
+    './fonts/jetbrains-mono-latin-500-normal.woff2'
 ];
 
 // CDN 리소스 (초기 캐싱 대상)
@@ -21,7 +28,6 @@ const CDN_RESOURCES = [
     'https://cdn.jsdelivr.net/npm/mermaid@11.12.3/dist/mermaid.min.js',
     'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js',
     'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css',
-    'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js',
     'https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js',
     'https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css',
     'https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/Phosphor.woff2',
@@ -48,12 +54,9 @@ const CDN_RESOURCES = [
 ];
 
 const ALLOWED_CDN_HOSTS = new Set([
-    'esm.sh',
     'cdn.jsdelivr.net',
     'cdnjs.cloudflare.com',
-    'unpkg.com',
-    'fonts.googleapis.com',
-    'fonts.gstatic.com'
+    'unpkg.com'
 ]);
 
 function isAllowedRequestUrl(url) {
@@ -65,8 +68,7 @@ function isCacheableResponse(request, url, response) {
     if (!response || !response.ok) return false;
     if (response.type !== 'basic' && response.type !== 'cors') return false;
     const contentType = (response.headers && response.headers.get('content-type') || '').toLowerCase();
-    const isAssetRequest = url.hostname === 'esm.sh' ||
-        request.destination === 'script' ||
+    const isAssetRequest = request.destination === 'script' ||
         request.destination === 'style' ||
         request.destination === 'font' ||
         /\.(?:m?js|css|woff2?|ttf|otf)$/i.test(url.pathname);

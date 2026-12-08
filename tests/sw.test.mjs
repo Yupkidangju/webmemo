@@ -28,10 +28,17 @@ function loadServiceWorkerHarness(fetchImpl) {
         }
     });
 
+    const deletedKeys = [];
     const caches = {
         async open() { return makeCache(); },
-        async keys() { return ['webmemo-v3.0.0', 'webmemo-v3.0.2']; },
-        async delete(key) { return key !== 'webmemo-v3.0.2'; },
+        async keys() { return ['webmemo-v3.0.0', 'webmemo-v3.0.2', 'webmemo-v3.0.3']; },
+        async delete(key) {
+            if (key !== 'webmemo-v3.0.3') {
+                deletedKeys.push(key);
+                return true;
+            }
+            return false;
+        },
         async match(req) {
             const key = typeof req === 'string' ? req : req.url;
             return store.get(key);
@@ -79,15 +86,20 @@ function loadServiceWorkerHarness(fetchImpl) {
     };
 
     vm.runInNewContext(swSource, context, { filename: 'sw.js' });
-    return { listeners, store, context, MockResponse };
+    return { listeners, store, context, MockResponse, deletedKeys };
 }
 
-test('sw.js uses CACHE_NAME webmemo-v3.0.2, includes privacy.html & unpkg.com, and avoids .includes() URL matching', () => {
-    assert.match(swSource, /const CACHE_NAME = 'webmemo-v3\.0\.2';/);
+test('sw.js uses CACHE_NAME webmemo-v3.0.3, includes self-hosted bundle/fonts & privacy.html, and drops esm.sh/Google Fonts', () => {
+    assert.match(swSource, /const CACHE_NAME = 'webmemo-v3\.0\.3';/);
     assert.match(swSource, /'\.\/privacy\.html'/);
+    assert.match(swSource, /'\.\/vendor\/cm6-bundle\.js'/);
+    assert.match(swSource, /'\.\/fonts\/fonts\.css'/);
     assert.match(swSource, /unpkg\.com\/@phosphor-icons\/web@2\.1\.1\/src\/regular\/style\.css/);
     assert.match(swSource, /dompurify@3\.5\.1/);
     assert.match(swSource, /katex@0\.19\.1/);
+    assert.equal(swSource.includes('esm.sh'), false, 'sw.js must not allowlist esm.sh after self-hosting CM6');
+    assert.equal(swSource.includes('fonts.googleapis.com'), false, 'sw.js must not allowlist fonts.googleapis.com');
+    assert.equal(swSource.includes('fonts.gstatic.com'), false, 'sw.js must not allowlist fonts.gstatic.com');
     assert.equal(/request\.url\.includes\(/.test(swSource), false, 'sw.js must not use request.url.includes()');
 });
 
@@ -104,9 +116,11 @@ test('sw.js rejects spoofed CDN/origin URLs and intercepts valid origin/CDN URLs
 
     const spoofedUrls = [
         'https://evil.example/esm.sh',
+        'https://esm.sh/@codemirror/state@6.7.6',
+        'https://fonts.googleapis.com/css2?family=Inter',
         'https://cdn.jsdelivr.net.evil.com/payload.js',
         'https://evil.example/?next=https://webmemo.example',
-        'http://esm.sh/@codemirror/state@6.7.6' // non-HTTPS external CDN
+        'http://cdn.jsdelivr.net/npm/marked@15.0.6/marked.min.js' // non-HTTPS external CDN
     ];
 
     for (const url of spoofedUrls) {
@@ -135,9 +149,9 @@ test('sw.js rejects spoofed CDN/origin URLs and intercepts valid origin/CDN URLs
     assert.ok(store.has('https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css'));
 });
 
-test('sw.js refuses to cache captive-portal text/html for JS/ESM/font/CSS and refuses opaque responses', async () => {
+test('sw.js refuses to cache captive-portal text/html for JS/CSS/font and refuses opaque responses', async () => {
     const { listeners, store, MockResponse } = loadServiceWorkerHarness(async (req) => {
-        if (req.url.includes('esm.sh')) {
+        if (req.url.includes('dompurify')) {
             return new MockResponse('<html>Captive Portal</html>', {
                 status: 200,
                 type: 'cors',
@@ -154,13 +168,13 @@ test('sw.js refuses to cache captive-portal text/html for JS/ESM/font/CSS and re
     const p1Wait = [];
     let p1;
     listeners.fetch({
-        request: { method: 'GET', url: 'https://esm.sh/@codemirror/state@6.7.6', destination: 'script' },
+        request: { method: 'GET', url: 'https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js', destination: 'script' },
         respondWith: (p) => { p1 = p; },
         waitUntil: (p) => p1Wait.push(p)
     });
     await p1;
     await Promise.all(p1Wait);
-    assert.equal(store.has('https://esm.sh/@codemirror/state@6.7.6'), false, 'HTML response for esm.sh must not be cached');
+    assert.equal(store.has('https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js'), false, 'HTML response for JS CDN must not be cached');
 
     const p2Wait = [];
     let p2;
@@ -211,6 +225,9 @@ test('sw.js precaches and caches all 20 KaTeX 0.19.1 woff2 font URLs (MD-F001)',
     for (const fontUrl of fontMatches) {
         assert.ok(store.has(fontUrl), `install must precache ${fontUrl}`);
     }
+    assert.ok(store.has('./vendor/cm6-bundle.js'), 'install must precache self-hosted CM6 bundle');
+    assert.ok(store.has('./fonts/fonts.css'), 'install must precache self-hosted fonts.css');
+    assert.ok(store.has('./fonts/inter-latin-400-normal.woff2'), 'install must precache self-hosted Inter font');
 
     // Also verify fetch intercepts and caches font/woff2 response
     store.delete(fontMatches[0]);
@@ -225,4 +242,14 @@ test('sw.js precaches and caches all 20 KaTeX 0.19.1 woff2 font URLs (MD-F001)',
     await Promise.all(fetchWait);
     assert.equal(fontRes.status, 200);
     assert.ok(store.has(fontMatches[0]), 'font/woff2 response must be stored in cache');
+});
+
+test('sw.js activate event deletes obsolete caches while keeping webmemo-v3.0.3 (DBG-F010)', async () => {
+    const { listeners, deletedKeys } = loadServiceWorkerHarness(async () => null);
+    const activateWait = [];
+    listeners.activate({
+        waitUntil: (p) => activateWait.push(p)
+    });
+    await Promise.all(activateWait);
+    assert.deepEqual(deletedKeys.sort(), ['webmemo-v3.0.0', 'webmemo-v3.0.2']);
 });

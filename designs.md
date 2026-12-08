@@ -1,12 +1,11 @@
 # WebMemo Pro UI/UX 및 구조 설계서 (designs.md)
 
 - **문서 상태:** 현행 기준선 (Baseline)
-- **프로젝트 버전:** `v3.0.1`
-- **기준 Git 커밋:** `fe3d1c1`
+- **프로젝트 버전:** `v3.0.3`
 - **문서 동기화 일자:** `2026-12-08`
 - **적용 표준:** `AGENTS.md` §6.6, `AI_IMPLEMENTATION_DOC_STANDARD.md` §5
 - **연계 문서:** `spec.md`, `IMPLEMENTATION_SUMMARY.md`, `DESIGN_DECISIONS.md`
-- **참조 소스 파일:** `index.html` (268줄), `styles.css` (1,112줄), `app.js` (2,835줄)
+- **참조 소스 파일:** `index.html` (282줄), `styles.css` (1,394줄), `app.js` (3,962줄)
 
 ---
 
@@ -92,7 +91,7 @@ stateDiagram-v2
 
 ## 4. 디자인 토큰 (색상 · 타이포그래피 · 미니맵)
 
-### 4.1 5종 테마 CSS 변수 매트릭스 (`styles.css:1-71`)
+### 4.1 5종 테마 CSS 변수 매트릭스 (`styles.css:1-76`)
 
 | 토큰명 | `white` (기본) | `dark` | `monokai` | `solarized-light` | `solarized-dark` |
 | --- | --- | --- | --- | --- | --- |
@@ -101,10 +100,11 @@ stateDiagram-v2
 | `--bg-tab-bar` | `#e5e5e5` | `#252526` | `#171814` | `#e2dcc5` | `#001f27` |
 | `--bg-tab` | `#d1d1d1` | `#2d2d2d` | `#34352f` | `#d4cfb9` | `#052c36` |
 | `--bg-tab-active` | `#ffffff` | `#1e1e1e` | `#272822` | `#fdf6e3` | `#002b36` |
-| `--text-main` | `#333333` | `#cccccc` | `#f8f8f2` | `#657b83` | `#839496` |
-| `--text-muted` | `#666666` | `#999999` | `#8f908a` | `#93a1a1` | `#586e75` |
-| `--border-color` | `#cccccc` | `#444444` | `#49483e` | `#ccc4b0` | `#073642` |
+| `--text-main` | `#333333` | `#cccccc` | `#f8f8f2` | `#4a5e65` | `#9cb0b3` |
+| `--text-muted` | `#666666` | `#999999` | `#a6a79f` | `#5c6e74` | `#7f979a` |
+| `--border-color` | `#cccccc` | `#444444` | `#49483e` | `#ccc4b0` | `#164c5a` |
 | `--accent` | `#0078d4` | `#007fd4` | `#a6e22e` | `#268bd2` | `#2aa198` |
+| `--link-color` | `#005fb8` | `#4fc3f7` | `#a6e22e` | `#1968a5` | `#38c4ba` |
 | `--btn-hover` | `#e0e0e0` | `#4d4d4d` | `#49483e` | `#dfd8c4` | `#0b4554` |
 
 ### 4.2 타이포그래피 및 보조 색상 토큰
@@ -140,7 +140,7 @@ stateDiagram-v2
 
 ---
 
-## 6. 전체 DOM 요소 인벤토리 및 데이터 연결표 (68개 ID)
+## 6. 전체 DOM 요소 인벤토리 및 데이터 연결표 (정적 74개 ID)
 
 | DOM ID | 태그/역할 | 읽는 데이터 | 갱신/발생 이벤트 |
 | --- | --- | --- | --- |
@@ -167,8 +167,10 @@ stateDiagram-v2
 | `ui-lang-select` | `select` (`ko, en, ja, zh-TW, zh-CN`) | `appData.uiLang` | `applyLanguage()`, `saveToStorage()` |
 | `lang-select` | `select` (기본 12옵션 + 동적 추가) | `activeTab.lang` | `languageConf.reconfigure()`, Markdown 시 프리뷰 활성 |
 | `theme-select` | `select` (5옵션) | `appData.theme` | `setTheme()` |
-| `btn-markdown` | `button.toggle-btn` | `appData.markdownMode` | 마크다운 모드 토글 + 프리뷰 갱신 |
+| `btn-markdown` | `button.toggle-btn` | `activeTab.markdownMode` | 마크다운 모드 토글 + 프리뷰/스플리터/TOC 동기화 |
 | `label-markdown` | `span` | `"Markdown"` | `applyLanguage()`에서 `"Markdown"` 유지 |
+| `btn-toc-toggle` | `button.toggle-btn` | `userTocOpen`, `markdownMode` | TOC 표시 토글 (`aria-expanded`) |
+| `label-toc-toggle` | `span` | `i18nDict['label-toc-toggle']` | 다국어 TOC 토글 라벨 갱신 |
 | `wrap-toggle-container` | `div.wrap-toggle-container` | `appData.uiLang` (`title`) | 다국어 툴팁 동기화 |
 | `label-wordwrap` | `span` | `i18nDict['label-wordwrap']` | 다국어 라벨 갱신 |
 | `toggle-wordwrap` | `input[type=checkbox]` | `appData.wordWrap` | `wrapConf.reconfigure()` |
@@ -184,10 +186,13 @@ stateDiagram-v2
 | `boot-error-msg` | `span` | `i18nDict['msg-boot-failed']` | 다국어 부팅 실패 문구 |
 | `btn-boot-retry` | `button` | `appData.uiLang` | `bootstrap()` 재시도 |
 | `tab-bar` | `nav.tab-bar` | - | Zen 모드 시 숨김 |
-| `tab-container` | `div.tabs` | `appData.tabs`, `appData.activeTabId` | `renderTabs()` 동적 생성 (클릭/더블클릭/DnD) |
+| `btn-tab-scroll-left` | `button.tab-scroll-btn` | `tabContainer.scrollLeft` | 탭 바 좌측 스크롤 (-180px) |
+| `tab-container` | `div.tabs` (`role="tablist"`) | `appData.tabs`, `appData.activeTabId` | `renderTabs()` 동적 생성 (클릭/중클릭/더블클릭/마우스·터치 DnD/키보드) |
+| `btn-tab-scroll-right` | `button.tab-scroll-btn` | `tabContainer.scrollLeft`, `scrollWidth` | 탭 바 우측 스크롤 (+180px) |
 | `btn-add-tab` | `button.add-tab` | `appData.uiLang` | `addTab()` |
-| `btn-undo-tab` | `button.add-tab` | `closedTabs` | `undoCloseTab()` |
+| `btn-undo-tab` | `button.add-tab` | `closedTabs` | `undoCloseTab()` (`closedTabs.length === 0` 시 `disabled`) |
 | `content-area` | `main.content-area` | `dragCounter` | `.file-drop-active` 토글 |
+| `panel-resizer` | `div.panel-resizer` (`role="separator"`) | `appData.markdownMode`, `editorSplitPercent` | 데스크톱 에디터-프리뷰 분할 비율(20~80%) 조절 |
 | `editor` | `textarea` (`display: none`) | - | CM6 마운트 후 숨김 유지 |
 | `search-modal` | `div.search-modal` | `.hidden` | 검색/치환 모달 컨테이너 |
 | `search-title` | `span` | `i18nDict['search-title']` | 다국어 제목 |
@@ -199,7 +204,8 @@ stateDiagram-v2
 | `btn-replace` | `button` | `activeTab.readonly`, 선택 텍스트 | 일치 시 단건 치환, 아니면 `doSearch(false)` |
 | `btn-replace-all` | `button` | `activeTab.readonly`, `searchAllMatches` | 일괄 치환 및 다중 선택 |
 | `search-status` | `span` | `searchMatchIndex`, `searchAllMatches.length` | `"N / M"` 또는 `"N개 변경됨"` / 오류 표시 |
-| `confirm-modal` | `div.search-modal` | `pendingCloseTabId` | 미저장 닫기 확인 모달 |
+| `confirm-backdrop` | `div.modal-backdrop` | `pendingCloseTabId` | 전체 화면 백드롭 오버레이 (바깥 클릭 시 닫기 취소) |
+| `confirm-modal` | `div.confirm-modal` (`role="dialog"`) | `pendingCloseTabId` | 미저장 닫기 확인 모달 (`Escape` 취소 / 포커스 트랩) |
 | `confirm-msg` | `p` | `i18nDict['confirm-msg']` | `textContent` + `<br>` DOM 생성 |
 | `btn-confirm-save` | `button` | `pendingCloseTabId` | 저장 후 `closeTab()` |
 | `btn-confirm-discard` | `button` | `pendingCloseTabId` | 저장 없이 `closeTab()` |

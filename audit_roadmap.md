@@ -1,8 +1,7 @@
 # WebMemo Pro 감사 및 로드맵 프레임워크 (audit_roadmap.md)
 
 - **문서 상태:** 현행 기준선 (Baseline)
-- **프로젝트 버전:** `v3.0.1`
-- **기준 Git 커밋:** `fe3d1c1`
+- **프로젝트 버전:** `v3.0.3`
 - **문서 동기화 일자:** `2026-12-08`
 - **적용 표준:** `AI_IMPLEMENTATION_DOC_STANDARD.md` §9, `AI_AUDIT_DOC_STANDARD.md`
 - **연계 문서:** `spec.md`, `designs.md`, `IMPLEMENTATION_SUMMARY.md`, `DESIGN_DECISIONS.md`, `LESSONS_LEARNED.md`
@@ -13,11 +12,11 @@
 
 ### 1.1 일관성 감사 (Consistency Audit)
 - **코드 vs 문서 정합성 (문서화 착수 전 기존 상태):** `README.md`에 테마 수량 오기("6종"), `BUILD_GUIDE.md`에 `dompurify@3.2.4` 및 미존재 파일 `sri_hash.ps1` 기재, `CHANGELOG.md`에 v3.0.0 후속 커밋(`manifest.json`, `sw.js`, `privacy.html`, 한글 Vim 키맵, Mac Cmd, 드롭 핸들 기억) 누락이 확인되어 본 동기화 작업에서 모두 실제 코드 기준으로 교정한다.
-- **코드 내부 일관성:** `spec.md` §18 및 `audit_report_1.md` / `audit_report_2.md`에 식별된 Turn 1·Turn 2 P0~P2 결함(`DBG-F001`~`DBG-F010`, `SEC-F001`~`SEC-F011`, `IMP-F001`~`IMP-F014`, `TAB-F001`~`TAB-F014`, `MD-F001`~`MD-F009`, `XPF-F001`~`XPF-F010`)을 `v3.0.2`에서 해소했다 (`GAP-11` 타임머신 복원 UI는 Phase 6 이관 및 `README.md` 고지 완료).
+- **코드 내부 일관성:** `spec.md` §18 및 `audit_report_1.md` / `audit_report_2.md` / `audit_report_3.md`에 식별된 Turn 1~3 P0~P2 결함 및 잔여 `Minor` 5건(`TAB-F002`, `MD-F008`, `IMP-F015`, `DBG-F010`, `SEC-F010`)까지 `v3.0.3`에서 모두 해소했다 (`GAP-11` 타임머신 복원 UI는 Phase 6 이관 및 `README.md` 고지 유지).
 
 ### 1.2 리스크 감사 (Risk Audit)
-- **보안 경계:** DOMPurify `3.5.1` 1·2차 살균, `Mermaid` `securityLevel: 'strict'` + `%%{init}%%` 차단, `KaTeX` `0.19.1` `trust: false` + 살균, 8종 정적 CDN SRI 해시, `esm.sh` 버전+`?deps=` 고정, `<meta>` CSP, `sw.js` `new URL()` 정확 allowlist, `sanitizeWorkspaceData()` + DOM API 기반 `renderTabs()`가 모두 적용되었다. (Google Fonts CSS SRI 예외 및 `style-src 'unsafe-inline'`은 Accepted Risk 후보로 관리).
-- **오프라인 PWA 리스크:** `sw.js` `CACHE_NAME = 'webmemo-v3.0.2'`에 `unpkg.com` Phosphor Icons CSS/폰트 및 `privacy.html`이 포함되었고 `localhost`/`127.0.0.1` 등록이 허용되었다.
+- **보안 경계 및 `Accepted Risks` 해소:** CodeMirror 6(`vendor/cm6-bundle.js`)와 `Inter`/`JetBrains Mono` 폰트(`fonts/`)를 자체 호스팅하여 Turn 1~3의 **Google Fonts 무SRI 예외** 및 **`esm.sh` 동적 ESM 무SRI 예외** `Accepted Risk` 2건을 완전 해소했다. 또한 1차 `DOMPurify`에 `FORBID_TAGS: ['style']`/`FORBID_ATTR: ['style']`과 Mermaid SVG `xlink:href` `target`/`rel` 보호를 추가하고 CSP에 `form-action 'none'`을 적용했다.
+- **오프라인 PWA 리스크:** `sw.js` `CACHE_NAME = 'webmemo-v3.0.3'`에 자체 호스팅 `vendor/cm6-bundle.js`, `fonts/fonts.css`+5 `.woff2`, `privacy.html`(`APP_SHELL` 14종) 및 `KaTeX_*.woff2` 20종 포함 28개 CDN 리소스를 고정했으며 `ALLOWED_CDN_HOSTS`를 3개 SRI 호스트(`cdn.jsdelivr.net`, `cdnjs.cloudflare.com`, `unpkg.com`)로 축소했다.
 
 ### 1.3 아키텍처 감사 (Architecture Audit)
 - 단일 `EditorView` + `cm.setState()` + 6종 `Compartment` 구조에 `applyThemeVisual`/`applyFontSizeVisual` 순수 시각 헬퍼 분리, `enqueueSave()` 직렬화 코얼레싱 큐, `InvalidStateError`/`DataCloneError`/`QuotaExceededError` 복구, 포그라운드 전용 `#recovery-banner`, `window.WebMemo` DI/진단 심이 결합되었다.
@@ -36,7 +35,7 @@
 | **Phase 2** | `v2.0.0`–`v2.4.0` | CM6 전환 & 에디터 UX | CM6 ESM 로딩, DOMPurify 1차 도입, 확인 모달, `marked@15.0.6` (`breaks: true`), 미니맵, Word Wrap 스위치 | `loadCM6()`, 6종 `Compartment` 기반 확립 |
 | **Phase 3** | `v2.5.0`–`v2.9.0` | 7차 보안/안정성 감사 & 확장 기능 | SRI 1차, 1~7차 감사 패치(History Bleed·OOB·DOM-XSS·인쇄·젠탈출·ReadOnly가드·쌍둥이TOC), 탭 DnD/스크롤 저장, DropZone, TOC, 타임머신 저장, Vim 모드, `t()` i18n | `git log` 기준 7차 감사 패치 전부 코드 반영 확인 |
 | **Phase 4** | `v3.0.0`–`v3.0.1` | 시각 엔진·한글 Vim·PWA·드롭 개선 | Mermaid 11.12.3 + KaTeX 0.16.28 9단계 이중 살균, CJK 전처리기, `renderToken`/150ms 디바운스, Vim 한글 229 프록시, Mac Cmd, PWA(`sw.js`/`manifest.json`/`privacy.html`), `getAsFileSystemHandle()`, 닷파일/무확장자 지원 | `app.js`, `index.html`, `styles.css`, `sw.js`, `manifest.json`, `privacy.html` 실측 확인 완료 |
-| **Phase 5** | `v3.0.2` (감사 패치) | `audit_report_1.md` + `audit_report_2.md` P0~P2 전체 해소 | `DBG-F001`~`F010`, `SEC-F001`~`F011`, `IMP-F001`~`F014`, `TAB-F001`~`F014`, `MD-F001`~`F009`, `tests/` 25건 회귀 스위트 | `node --test tests\static-contracts.test.mjs tests\sw.test.mjs tests\e2e.chrome.test.mjs` (`25 pass / 0 fail`) |
+| **Phase 5** | `v3.0.2`–`v3.0.3` (감사 패치) | `audit_report_1.md`~`audit_report_3.md` 전수 해소 + CM6/폰트 자체 호스팅 | `Accepted Risks #2,#3` 해소, `TAB-F001`~`14`(터치 DnD 포함), `MD-F001`~`09`(다중행 수식 포함), `SEC-F001`~`11`(`xlink:href`/사용자 CSS 차단), `IMP-F014`~`15`, `DBG-F001`~`10`, `tests/` 26건 | `node --test tests/static-contracts.test.mjs tests/sw.test.mjs tests/e2e.chrome.test.mjs` (`26 pass / 0 fail`) |
 
 ---
 
@@ -80,4 +79,4 @@
 | 리스크 ID | 심각도 | 근거 | 영향 요약 | 목표 해결 Phase |
 | --- | --- | --- | --- | --- |
 | `GAP-11` | 하 | `app.js`, `README.md` | 로컬 타임머신 스냅샷 열람/복원 UI 미구현 (`README.md` 제약 고지 완료) | Phase 6 (`v3.1.0`) |
-| `style-src 'unsafe-inline'` / Google Fonts | 하 | `index.html` | 동적 스타일/동적 CSS 특성상 CSP `unsafe-inline` 및 Google Fonts SRI 예외 | `Accepted Risk` 재평가 (`v3.1.0`) |
+| `style-src 'unsafe-inline'` (서드파티 라이브러리 런타임) | 하 | `index.html`, `DESIGN_DECISIONS.md` (`DR-16`) | 정적 호스트 `<meta>` CSP 상 CM6(`style-mod`/`crelt`)·KaTeX·Mermaid 동적 인라인 스타일용 바닥선(HTML 정적 인라인 0건, 마크다운 사용자 `<style>`/`style` 차단 완료) | `Accepted Risk` (`v3.1.0` 재검토) |

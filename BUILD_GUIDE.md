@@ -39,7 +39,7 @@ npx serve .
 
 ### 2.3 방법 C — HTTPS 정적 호스팅 및 PWA 설치
 HTTPS 호스팅 환경(예: GitHub Pages, 정적 호스팅)에 루트 파일 전체를 업로드하면 `app.js`의 `registerServiceWorker()`에서 `./sw.js`가 자동 등록됩니다.
-- `sw.js` (`CACHE_NAME = 'webmemo-v3.0.2'`)가 앱 쉘(`index.html`, `app.js`, `styles.css`, `manifest.json`, `privacy.html`, `icons/icon-512.png`)과 CDN/ESM 리소스를 **Network First + Cache Fallback** 전략으로 캐싱하여 오프라인 PWA 실행을 지원합니다.
+- `sw.js` (`CACHE_NAME = 'webmemo-v3.0.3'`)가 앱 쉘 14개(`index.html`, `app.js`, `styles.css`, `manifest.json`, `privacy.html`, `icons/icon-512.png`, `vendor/cm6-bundle.js`, `fonts/fonts.css`, `fonts/*.woff2`)와 28개 CDN 리소스를 **Network First + Cache Fallback** 전략으로 캐싱하여 오프라인 PWA 실행을 지원합니다. (저장소 루트 `.nojekyll` 파일 포함)
 
 ---
 
@@ -47,12 +47,15 @@ HTTPS 호스팅 환경(예: GitHub Pages, 정적 호스팅)에 루트 파일 전
 
 ```text
 WebMemo/
-├── index.html                  # 메인 HTML 엔트리 (289줄, <meta> CSP, 8종 CDN+SRI, WAI-ARIA/리사이저/백드롭)
-├── app.js                      # 애플리케이션 전체 로직 (3,853줄, i18n 5×101, Turn 2 탭/마크다운/보안 하드닝, SW 등록)
-├── styles.css                  # 전체 스타일시트 (1,392줄, 5종 테마 토큰, AA 대비/포커스링/모바일/인쇄/TOC)
-├── sw.js                       # PWA Service Worker (139줄, Network First + CDN 29종 + new URL() allowlist)
+├── index.html                  # 메인 HTML 엔트리 (282줄, 정적 74개 DOM ID, <meta> CSP, 7종 CDN+SRI, 자체 폰트/CM6)
+├── app.js                      # 애플리케이션 전체 로직 (3,962줄, 85개 최상위 함수, i18n 5×101, Turn 3 하드닝, SW 등록)
+├── styles.css                  # 전체 스타일시트 (1,394줄, 5종 테마 토큰, AA 대비/포커스링/모바일/인쇄/TOC)
+├── sw.js                       # PWA Service Worker (141줄, webmemo-v3.0.3, APP_SHELL 14 + CDN 28, new URL() allowlist)
 ├── manifest.json               # PWA 매니페스트 (52줄, id/icons/screenshots/shortcuts)
-├── privacy.html                # 한/영 개인정보처리방침 (98줄, 제3자 CDN 고지 포함)
+├── privacy.html                # 한/영 개인정보처리방침 (95줄, 자체 호스팅 CM6/폰트 및 3개 CDN 고지)
+├── fonts/                      # 자체 호스팅 Inter(400/500/600) & JetBrains Mono(400/500) fonts.css + 5 WOFF2
+├── vendor/cm6-bundle.js        # 자체 호스팅 CodeMirror 6 + language-data + Vim + Minimap IIFE 번들 (1,770,271B)
+├── .nojekyll                   # GitHub Pages 정적 자산 무가공 배포 마커
 ├── tests/                      # 무의존성 회귀 테스트 (static-contracts, sw, e2e.chrome)
 ├── icons/
 │   ├── icon-512.png            # 512×512 PNG 앱 아이콘 (any / maskable)
@@ -82,19 +85,10 @@ WebMemo/
 | `Mermaid.js` | `11.12.3` (`cdn.jsdelivr.net/npm/mermaid@11.12.3/dist/mermaid.min.js`) | `<script defer>` | `sha384-jFhLSLFn4m565eRAS0CDMWubMqOtfZWWbE8kqgGdU+VHbJ3B2G/4X8u+0BM8MtdU` |
 | `KaTeX CSS` | `0.19.1` (`cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css`) | `<link rel="stylesheet">` | `sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG` |
 | `KaTeX JS` | `0.19.1` (`cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js`) | `<script defer>` | `sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE` |
-| `KaTeX auto-render` | `0.19.1` (`cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js`) | `<script defer>` | `sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz` |
 | `localForage` | `1.10.0` (`cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js`) | `<script>` 동기 | `sha384-MTDrIlFOzEqpmOxY6UIA/1Zkh0a64UlmJ6R0UrZXqXCPx99siPGi8EmtQjIeCcTH` |
 | `Phosphor Icons` | `2.1.1` (`unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css`) | `<link rel="stylesheet">` | `sha384-6p9AefaqUhEVheRlj1mpAkbngHXy9mbYMrIdcIt4Jlc9lOLIablJq3bBsLOjGwZ7` |
-| `Google Fonts` | `Inter` (400;500;600) + `JetBrains Mono` (400;500) | `<link rel="stylesheet">` | 미적용 (UA별 동적 응답 예외) |
-| `@codemirror/state` | `esm.sh/@codemirror/state@6.7.6` | `app.js` ESM `import()` | 버전 고정 (`6.7.6`) |
-| `@codemirror/view` | `esm.sh/@codemirror/view@6.44.2?deps=@codemirror/state@6.7.6` | `app.js` ESM `import()` | 버전 + `?deps=` 고정 |
-| `@codemirror/commands` | `esm.sh/@codemirror/commands@6.11.2?deps=...` | `app.js` ESM `import()` | 버전 + `?deps=` 고정 |
-| `@codemirror/language-data` | `esm.sh/@codemirror/language-data@6.5.2?deps=...` | `app.js` ESM `import()` | 버전 + `?deps=` 고정 |
-| `@codemirror/search` | `esm.sh/@codemirror/search@6.7.3?deps=...` | `app.js` ESM `import()` | 버전 + `?deps=` 고정 |
-| `@codemirror/language` | `esm.sh/@codemirror/language@6.13.1?deps=...` | `app.js` ESM `import()` | 버전 + `?deps=` 고정 |
-| `@codemirror/autocomplete` | `esm.sh/@codemirror/autocomplete@6.20.4?deps=...` | `app.js` ESM `import()` | 버전 + `?deps=` 고정 |
-| `@replit/codemirror-minimap` | `esm.sh/@replit/codemirror-minimap@0.5.2?deps=...` | `app.js` ESM `import()` | 버전 + `?deps=` 고정 |
-| `@replit/codemirror-vim` | `esm.sh/@replit/codemirror-vim@6.4.0?deps=...` | `app.js` ESM `import()` | 버전 + `?deps=` 고정 |
+| `Inter` / `JetBrains Mono` | `5.2.5` (`fonts/fonts.css` + 5 `.woff2`) | 자체 호스팅(Self-Hosted) | 동일 출처 자산 (외부 요청 0건) |
+| `CodeMirror 6` + 확장 | `@codemirror/*` + `language-data` + `minimap` + `vim` (`vendor/cm6-bundle.js`) | 자체 호스팅 클래식 IIFE (`WebMemoCM6`) | 동일 출처 사전 번들 (외부 `esm.sh` 요청 0건) |
 
 ---
 
