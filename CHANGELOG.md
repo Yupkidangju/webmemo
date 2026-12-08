@@ -2,21 +2,56 @@
 
 모든 프로젝트의 변경 사항은 이 파일에 기록됩니다. 본 프로젝트는 [Semantic Versioning](https://semver.org/lang/ko/) 규격을 따릅니다.
 
+## [Unreleased]
+### Security & Robustness (Turn 2 재감사 보안/안정화)
+- **DOM Clobbering · 링크 보안 · 백업 크기 경계 (`SEC-F009`, `SEC-F010`, `SEC-F011`):** Marked 1차 `DOMPurify` 살균에서 `id` 속성을 제거하고 `SANITIZE_NAMED_PROPS: true`와 `data-katex-*`/`data-mermaid-id` 속성을 사용해 `id="md-toc"` 클로버링을 차단. `DOMPurify.addHook`으로 비앵커 `<a>` 링크에 무조건 `target="_blank" rel="noopener noreferrer"` 강제, `#slug` 내부 앵커 스무스 스크롤 지원. `#restore-input` `50MB`(`MAX_RESTORE_FILE_BYTES`), `200`탭(`MAX_RESTORE_TABS`), `title<=255`/`lang<=64`, 배열 탭 거부, `shrinkSnapshotsForQuota` `hasOwnProperty` 프로토타입 가드 적용.
+
+### Fixed (Turn 2 탭 · 마크다운 · 접근성 · PWA 전수 수정)
+- **`TAB-F001`~`TAB-F014` & `DBG-F010`:** `document` capture `drop`이 `draggingTabId !== null`일 때 `stopPropagation()`/`preventDefault()`를 건너뛰도록 `DR-11` 분리해 탭 드래그 재정렬 복구 및 방향별 `.drag-over-left`/`.drag-over-right`·잔상 정리. 탭 바 스크롤 버튼(`#btn-tab-scroll-left`/`right`)·마우스 휠, 탭별 `markdownMode` 격리, `tabEditorStates` `EditorState` Undo/스크롤 보존, 인라인 `dblclick` 이름 변경(확장자 구문 감지 및 `handle` 분리 정책), 동기 `DataTransferItem` 스냅샷+단일 `addTabsBatch()` 및 빈 초기 탭 교체, `#confirm-backdrop` 포커스 트랩/`Escape` 닫기 및 `#btn-confirm-save` 저장 실패 상태 보존(`DBG-F010`), ReadOnly 저장 사전 차단, `btnUndoTab` disabled 동기화, 미들클릭/`Alt+W` 닫기, WAI-ARIA `tablist`/`tab` 키보드 내비게이션 구현.
+- **`MD-F001`~`MD-F009`:** `sw.js` `CDN_RESOURCES`에 KaTeX 0.19.1 `KaTeX_*.woff2` 20종 추가. `#panel-resizer` 드래그/키보드 폭 조절, `#btn-toc-toggle` 및 모바일 `<=768px` 세로 스택·접힘형 오버레이 TOC 드로어 구현. `@media print` 및 다크 테마 `beforeprint`/`afterprint` 라이트 Mermaid SVG 스왑, `extractMathAndCodeForPreview()`로 코드블록/틸드펜스/다중백틱/`\$`/통화(`$10 and $20`) 분리 및 `<annotation>` 보존, Mermaid LRU(50) 캐시·`%%` 주석 보호·누수 DOM 정리, `extractSourceHeadings()` 기반 `button.md-toc-item` 정확 줄 이동(`.katex-mathml` 노이즈 제외), `100,000`자 초과 `#btn-force-preview` 및 `<pre>` 인쇄 폴백, `i18nDict` 5개국어 101키 확장 및 WCAG AA 대비/포커스링 보완.
+
+### Security (보안 - Turn 1)
+- **저장형 DOM-XSS 차단 (`SEC-F001`, `IMP-F012`, `DBG-F003`):** `renderTabs()`의 `tabEl.innerHTML` 보간을 완전 제거하고 DOM API(`createElement`, `textContent`, `dataset`)로 전환. `#restore-input` 및 `loadFromStorage()`에 화이트리스트 스키마 검증(`sanitizeWorkspaceData`)을 도입해 악성 `tab.id`·프로토타입 키(`__proto__`)·비정상 필드를 차단하고 `CSS.escape()` 및 `Object.create(null)` 적용. `DOMPurify.addHook` 1회 가드 및 복원 시 `await initApp({ skipStorageLoad: true })`·토글 양방향 동기화 적용.
+- **Mermaid `strict` 및 살균 파이프라인 강화 (`SEC-F002`):** Mermaid `securityLevel: 'strict'` 및 `secure` 설정 전환, `%%{init}%%` 보안 오버라이드 지시어 사전 차단(`sanitizeMermaidDirectives`). `DOMPurify` `3.5.1` 및 `KaTeX` `0.19.1` 업그레이드(SRI 재계산), KaTeX `trust: false` 명시 및 출력 `DOMPurify.sanitize()` 통과 후 DOM 삽입.
+- **공급망 무결성 · CSP · ReadOnly 경계 강화 (`SEC-F003`, `SEC-F004`, `SEC-F006`, `SEC-F007`, `SEC-F008`):** `esm.sh` 9개 모듈 semver+`?deps=` 고정, `@phosphor-icons/web@2.1.1` 정적 CSS + SRI 전환, `index.html` 인라인 `<script>`/`style` 제거 및 `<meta http-equiv="Content-Security-Policy">` 적용. `sw.js`의 `includes()` URL 판별을 `new URL()` 정확 `origin`/`hostname` allowlist와 `response.type`/`Content-Type` 검증으로 교체. `EditorState.transactionFilter` 및 메타데이터(`dblclick`, `#lang-select`, `btn-undo`/`redo`) ReadOnly 잠금 가드 적용.
+
+### Fixed (수정됨)
+- **Chrome 백그라운드 `emergency backup` 자동 다운로드 장애 근본 해결 (`DBG-F001`, `XPF-F001`):** 비직렬 다중 `saveToStorage()`를 `enqueueSave()` 직렬화 코얼레싱 큐로 통합하고, `applyThemeVisual`/`applyFontSizeVisual` 순수 시각 헬퍼 분리로 초기화·전환 시 중복 저장 제거. `InvalidStateError`/`AbortError` 시 `localforage.createInstance()` 재초기화+백오프 재시도(`dropInstance()` 미사용), `DataCloneError` 시 `handle: null` 사본 폴백, `QuotaExceededError` 시 스냅샷 축소 재시도, `visibilitychange`/`pagehide`/`freeze`/`resume` 선제 플러시 적용. 자동 `a.click()` 다운로드를 전면 폐지하고 포그라운드 전용 인앱 복구 배너(`#recovery-banner`)로 전환.
+- **탭 상태·저장·부팅·코드블록 정합성 (`IMP-F002`~`IMP-F009`, `DBG-F002`~`DBG-F007`):** `.modified` 클래스 조건부 동기화, `'Plain Text'` 통일, 5개국어 기본 제목 저장 프롬프트(`isDefaultTabTitle`), `bootstrap()` 오류 배너(`#boot-error`)·저장 취소 시 탭 보존(`handleSaveFile()` boolean 반환)·`createTabId()` 유일성 보장, 코드블록 `$$` 복원 함수형 `replace()`, `--btn-hover` 수정, `Ctrl+Plus`/`Minus` 및 Fullscreen API 연동, 90개 키 5개국어 i18n 완결, 데드코드(`fileInput`, `updateActiveTabContent`) 제거.
+- **PWA 동기화 및 테스트 인프라 (`IMP-F005`, `DBG-F004`, `DBG-F008`, `DBG-F009`):** `sw.js` `CACHE_NAME = 'webmemo-v3.0.2'`·`unpkg.com`·`privacy.html` 반영 및 `localhost`/`127.0.0.1` 등록 허용. `window.WebMemo` 진단/DI 어댑터 심 및 무의존성 `tests/` 회귀 테스트 스위트 도입.
+
+### Documentation (문서화 및 코드 동기화)
+- `privacy.html` 및 `README.md`(5개국어) 제3자 CDN 정적 리소스 요청 정직 고지 및 타임머신 UI Phase 6 예정 고지 추가 (`SEC-F005`, `IMP-F001`).
+- `spec.md`, `DESIGN_DECISIONS.md`, `LESSONS_LEARNED.md`, `designs.md`, `IMPLEMENTATION_SUMMARY.md`, `BUILD_GUIDE.md`, `audit_roadmap.md` 동기화.
+- **D3D Protocol v1.4 및 `AI_IMPLEMENTATION_DOC_STANDARD.md` 기준 전체 문서 체계 구축 (`2026-12-08`, 커밋 `fe3d1c1` 기준):**
+  - 마스터 명세서 `spec.md`, UI/UX 설계서 `designs.md`, 구현 핸드오프 `IMPLEMENTATION_SUMMARY.md`, 설계 의사결정 `DESIGN_DECISIONS.md`, 감사·로드맵 `audit_roadmap.md`, 회귀 방지 교훈 `LESSONS_LEARNED.md` 작성 (`.gitignore` 정책상 로컬 전용).
+  - `BUILD_GUIDE.md` 코드 동기화: 버전 `v3.0.1` 갱신, `dompurify@3.0.8` 및 7개 CDN SRI 해시 실측값 반영, 미존재 `sri_hash.ps1` 제거, `sw.js`/`manifest.json`/`privacy.html`/`icons/*` 및 PWABuilder 요건 추가.
+  - `README.md` 코드 동기화: 5개국어 모두 실제 테마 개수(**5종** — White, Dark, Monokai, Solarized Light, Solarized Dark)로 정정, PWA/개인정보처리방침(`privacy.html`)/`getAsFileSystemHandle()` 드롭 저장 반영.
+  - `CHANGELOG.md` 보강: `v3.0.0`~`v3.0.1` 사이 Git 이력에 존재하나 누락되었던 PWA·한글 Vim·Mac Cmd·드롭 핸들 유지 내역 동기화.
+
 ## [v3.0.1] - 2026-02-28
 ### Fixed (수정됨)
-- **파일 드래그앤드롭 이벤트 충돌 및 확장자 인식 개선**: `.cursor`, `.gitignore` 등 닷파일과 확장자가 없는 파일(예: `Makefile`)의 드롭을 정상 텍스트로 인식하도록 조건 개선. 드롭 이벤트 리스너에 `e.stopPropagation()` 추가 및 캡처링(`true`)을 적용해 CodeMirror 기본 삽입 동작과의 충돌 방어.
-- **과도한 중복 렌더링(State Thrashing) 제거**: 드롭 핸들러 내부의 중복된 `switchTab`, `autoDetectSyntax` 호출 등 잉여 코드를 제거하고, `addTab` 함수 내부에서의 구문 강조 실행 조건을 옵티마이즈하여 중복 렌더링 부하 해소.
+- **파일 드래그앤드롭 이벤트 충돌 및 확장자 인식 개선 (`fe3d1c1`)**: `.cursor`, `.gitignore` 등 닷파일과 확장자가 없는 파일(예: `Makefile`)의 드롭을 정상 텍스트로 인식하도록 조건 개선(`isDotFile || isNoExt`). `document` 드롭 이벤트 리스너에 `e.stopPropagation()` 및 캡처링(`true`)을 적용해 CodeMirror 기본 삽입 동작과의 충돌 방어.
+- **과도한 중복 렌더링(State Thrashing) 제거 (`fe3d1c1`)**: 드롭 핸들러 내부의 중복된 `switchTab`, `autoDetectSyntax` 호출을 제거하여 `addTab` 단일 경로로 정리.
+- **드래그&드롭 원본 파일 위치 기억 (`005353d`, 2026-02-24)**: `item.getAsFileSystemHandle()` 지원 시 `FileSystemFileHandle`을 획득해 `addTab(..., handle)`에 전달함으로써, 드롭으로 연 파일도 `Ctrl+S` / `Cmd+S`로 즉시 원본 파일에 덮어쓰기 저장 가능 (디렉토리 드롭 무시, 미지원 브라우저 Fallback 유지).
 
-## [v3.0.0] - 2026-02-22
-### Added (추가됨) - 시각 렌더링 엔진
-- **Mermaid 다이어그램 렌더링**: `mermaid.js` v11.12.3 CDN 로딩. 마크다운 프리뷰에서 ` ```mermaid ` 코드블록을 13종+ 다이어그램(순서도, 시퀀스, 간트, 클래스, 상태, ER, 파이, 마인드맵, 타임라인 등)으로 실시간 SVG 렌더링. 테마 전환 시 다크/라이트 자동 연동. **이중 살균(Double Sanitize) 보안 패턴** 적용 — DOMPurify 1차 살균 후 Mermaid SVG 출력을 2차 살균하여 SVG 내 스크립트 주입 원천 차단.
-- **KaTeX 수학 공식 렌더링**: `katex` v0.16.28 CDN 로딩. 인라인 수식(`$E=mc^2$`), 블록 수식(`$$\sum_{i=1}^{n}$$`). auto-render 확장으로 프리뷰 내 자동 검출. 구조적으로 XSS 불가능한 안전한 렌더러.
-- **i18n 헬퍼 함수 `t(key)`**: 5개 언어 딕셔너리에 24개 새 키 추가 (총 120개 번역). 모든 showStatus/prompt/alert 하드코딩 한국어 제거.
+## [v3.0.0] - 2026-02-22 (후속 패치 포함: 2026-02-23)
+### Added (추가됨) - 시각 렌더링 엔진 · PWA · 크로스플랫폼 · Vim 한글 키맵
+- **Mermaid 다이어그램 렌더링 (`562d171`, `0e33f57`)**: `mermaid.js` v11.12.3 CDN 로딩(SRI 고정). 마크다운 프리뷰에서 ` ```mermaid ` 코드블록을 13종+ 다이어그램으로 실시간 SVG 렌더링. `securityLevel: 'loose'`로 `classDef` 스타일링을 허용하되 **이중 살균(Double Sanitize) 보안 패턴**(HTML 1차 + SVG `USE_PROFILES`/`FORBID_ATTR` 2차) 적용. 테마 전환 시 다크/라이트 자동 연동 및 즉시 재렌더링.
+- **KaTeX 수학 공식 렌더링 (`562d171`, `339b24e`)**: `katex` v0.16.28 JS/CSS/`auto-render` CDN 로딩(SRI 고정). 인라인(`$E=mc^2$`) 및 블록(`$$...$$`) 수식 렌더링.
+- **i18n 헬퍼 함수 `t(key)` (`164b7fc`)**: 5개 언어 딕셔너리 `i18nDict`를 확장하고 `t(key, fallback)` 헬퍼 도입 (현행 101개 키).
+- **Mac `Cmd` 키 지원 & 모바일 툴바 터치 UX (`9784968`, `0b1f1b6`)**: `modKey = e.ctrlKey || e.metaKey`로 단축키 및 `Ctrl/Cmd+F` 통합, Mac Vim Normal 모드 Enter 방어, `.toolbar`에 `touch-action: pan-x` 적용, 미니맵 뷰포트 오버레이 투명도(`0.3` / 다크 `0.25`) 강화.
+- **Vim 한글 키맵 프록시 (`89a0d3b`, `63d2fae`)**: `cm.dom` capture 리스너에서 한글 IME(`keyCode === 229`) 상태의 Normal/Visual 모드 입력을 `codeToVim`(49키)/`shiftCodeToVim`(47키)으로 변환해 `Vim.handleKey()` 직접 호출.
+- **PWA 전환 및 스토어 등록 자산 (`5461db9`, `5c34c9d`, `0433016`, `808fbad`, `732d63b`)**:
+  - `manifest.json` (`id: "/webmemo/"`, `name/short_name: "WebMemo Pro"`, `any`/`maskable` 512×512 PNG 아이콘, 1264×705 데스크톱 스크린샷, `New Document` shortcut).
+  - `sw.js` (`CACHE_NAME = 'webmemo-v3.0.0'`, Network First + Cache Fallback) 및 `index.html` HTTPS 전용 SW 등록(`file://` 호환 100% 유지).
+  - `privacy.html`: 한/영 개인정보처리방침 추가.
 
-### Fixed (수정됨) — Mermaid CJK 전처리기
-- **CJK 전처리기 차트 타입별 분기**: quadrantChart와 xychart-beta의 따옴표 규칙이 다른 문제 해결. 차트 타입을 자동 감지하여 적절한 따옴표 처리 적용. quadrantChart의 title은 따옴표 없이, xychart-beta의 title과 x-axis 배열 내 CJK 항목에는 자동 따옴표 추가.
-- **quadrantChart 라벨-선 겹침 해결**: `mermaid.initialize()`의 config 키 `quadrant` → `quadrantChart`로 수정. `quadrantTextTopPadding: 15`를 적용하여 사분면 라벨이 경계선 아래에 깔끔하게 배치되도록 수정.
-- **SVG CJK 텍스트 잘림 방지**: `overflow: visible` 및 좌측/하단 패딩 확대로 회전된 Y축 라벨과 X축 라벨이 차트 영역을 침범하지 않도록 CSS 보정.
+### Fixed (수정됨) — Mermaid CJK 전처리기 · TOC · 3차/외부 보안 감사
+- **CJK 전처리기 차트 타입별 분기 (`922a8a5`, `ce1a1d4`)**: `quadrantChart`와 `xychart-beta`의 따옴표 규칙 차이를 반영하여 차트 타입 자동 감지(`isXYChart`) 및 분기 처리.
+- **quadrantChart 라벨-선 겹침 및 SVG 잘림 해결 (`8993ab6`, `6fd7e05`)**: `mermaid.initialize()` config 키를 `quadrantChart`로 수정하고 패딩(`quadrantTextTopPadding: 15`, `xAxisLabelPadding: 20`, `yAxisLabelPadding: 20`, `quadrantPadding: 10`, `titlePadding: 15`) 및 SVG `overflow: visible` + 컨테이너 패딩(`20px 30px 32px 40px`) 적용.
+- **외부/3차 보안·비동기 감사 패치 (`339b24e`, `810ca44`)**: DOM Clobbering 방지 난수 placeholder ID, Mermaid/KaTeX SRI 해시 추가, 테마 전환 시 즉시 재렌더링, CommonMark 0~3 스페이스 펜스 정규식 지원, 코드블록/인라인코드 선행 보호, `renderToken` + `150ms` 디바운스 레이스 컨디션 방어.
+- **Floating TOC 스크롤 정확도 개선 (`0dac6dd`, `986be13`)**: `scrollIntoView()` 대신 `#preview` `position: relative` + `offsetParent` 체인 누적 좌표 계산 기반 `previewEl.scrollTo()` 내부 스크롤 적용 및 하단 패딩 `50vh` 확보.
 
 ### Changed (변경됨)
 - **`updateMarkdownPreview()`를 `async`로 전환**: Mermaid의 비동기 SVG 렌더링(`await mermaid.render()`) 지원.
@@ -33,7 +68,7 @@
 - **TOC 이벤트 위임(Event Delegation)**: 개별 아이템 `addEventListener` → 부모 컨테이너 1회 등록. `dataset.tocIdx`로 클릭된 헤딩 식별. 매 키입력 시 리스너 누적 방지.
 
 ### Fixed (수정됨) - 7차 감사 패치
-- **읽기 전용 모드 백도어 차단**: Cut/Paste/Replace/Replace All 버튼에 `if (activeTab.readonly) return;` 방어 가드 추가. CM6 `readOnly`는 키보드만 막고 `cm.dispatch()` 프로그래마틱 변경은 차단 못하는 구조적 허점 보완.
+- **읽기 전용 모드 백도어 차단**: Cut/Paste/Replace/Replace All 버튼에 `if (activeTab.readonly) return;` 방어 가드 추가. CM6 `readOnly`는 키보드만 막고 `cm.dispatch()` 프로그래매틱 변경은 차단 못하는 구조적 허점 보완.
 - **다중 파일 드롭 레이스 컨디션 방지**: `addTab()` 반환값(tabId)을 캡처하여 `switchTab(newTabId)` 후 구문 감지. 비동기 `FileReader.onload` 동시 폭격 시 `activeTabId` 불일치로 인한 구문 색상 오적용 방지.
 - **쌍둥이 헤딩 TOC 스크롤 함정 해결**: 동일 텍스트 헤딩(예: `## 결론` 2개)이 있을 때, 문자열 첫 매칭이 아닌 프리뷰 DOM 인덱스 기반 n번째 출현 위치로 정확히 이동.
 

@@ -22,69 +22,93 @@ let wrapConf;
 // [v2.8.0] Vim 모드 동적 토글용 Compartment
 let vimConf;
 
+const CM6_DEPS = '@codemirror/state@6.7.6,@codemirror/view@6.44.2,@codemirror/language@6.13.1';
+const CM6_VIM_DEPS = `${CM6_DEPS},@codemirror/commands@6.11.2,@codemirror/search@6.7.3`;
+
 async function loadCM6() {
-    const state = await import("https://esm.sh/@codemirror/state");
+    if (EditorState && EditorView && Vim) return;
+
+    const state = await import("https://esm.sh/@codemirror/state@6.7.6");
     EditorState = state.EditorState; Compartment = state.Compartment; StateEffect = state.StateEffect; EditorSelection = state.EditorSelection;
 
-    const view = await import("https://esm.sh/@codemirror/view");
+    const view = await import("https://esm.sh/@codemirror/view@6.44.2?deps=@codemirror/state@6.7.6");
     EditorView = view.EditorView; keymap = view.keymap; lineNumbers = view.lineNumbers; highlightActiveLineGutter = view.highlightActiveLineGutter; drawSelection = view.drawSelection;
 
-    const cmds = await import("https://esm.sh/@codemirror/commands");
+    const cmds = await import(`https://esm.sh/@codemirror/commands@6.11.2?deps=${CM6_DEPS}`);
     defaultKeymap = cmds.defaultKeymap; history = cmds.history; historyKeymap = cmds.historyKeymap; indentWithTab = cmds.indentWithTab; undo = cmds.undo; redo = cmds.redo;
 
-    const langData = await import("https://esm.sh/@codemirror/language-data");
+    const langData = await import(`https://esm.sh/@codemirror/language-data@6.5.2?deps=${CM6_DEPS}`);
     languages = langData.languages;
 
-    const search = await import("https://esm.sh/@codemirror/search");
+    const search = await import("https://esm.sh/@codemirror/search@6.7.3?deps=@codemirror/state@6.7.6,@codemirror/view@6.44.2");
     SearchCursor = search.SearchCursor;
 
-    const lang = await import("https://esm.sh/@codemirror/language");
+    const lang = await import("https://esm.sh/@codemirror/language@6.13.1?deps=@codemirror/state@6.7.6,@codemirror/view@6.44.2");
     syntaxHighlighting = lang.syntaxHighlighting; defaultHighlightStyle = lang.defaultHighlightStyle; bracketMatching = lang.bracketMatching;
 
-    const ac = await import("https://esm.sh/@codemirror/autocomplete");
+    const ac = await import(`https://esm.sh/@codemirror/autocomplete@6.20.4?deps=${CM6_DEPS}`);
     closeBrackets = ac.closeBrackets;
 
     // [v2.3.0] Replit 제작 CodeMirror 6 미니맵 확장 동적 로딩
-    // VS Code 스타일의 우측 축소 코드 미니뷰 + 반투명 뷰포트 오버레이 제공
-    const minimap = await import("https://esm.sh/@replit/codemirror-minimap");
+    const minimap = await import(`https://esm.sh/@replit/codemirror-minimap@0.5.2?deps=${CM6_DEPS}`);
     showMinimap = minimap.showMinimap;
 
     // [v2.8.0] Replit 제작 CodeMirror 6 Vim 에뮬레이터 동적 로딩
-    // Normal/Insert/Visual 모드, :w, :q 등 Vim 커맨드 지원
-    const vimModule = await import("https://esm.sh/@replit/codemirror-vim");
+    const vimModule = await import(`https://esm.sh/@replit/codemirror-vim@6.4.0?deps=${CM6_VIM_DEPS}`);
     vim = vimModule.vim;
     Vim = vimModule.Vim;
     getCM = vimModule.getCM; // EditorView → CodeMirror adapter
 
     // [v2.8.0 패치] Vim :w/:wq 커맨드 → WebMemo 네이티브 저장 브릿지
-    // Vim 유저가 습관적으로 :w 입력 시 handleSaveFile() 호출
     Vim.defineEx('write', 'w', () => {
         handleSaveFile(false);
     });
     Vim.defineEx('wq', 'wq', async () => {
-        await handleSaveFile(false);
-        // 저장 후 현재 탭 닫기 시도
-        requestCloseTab(appData.activeTabId);
+        const saved = await handleSaveFile(false);
+        if (saved) {
+            requestCloseTab(appData.activeTabId);
+        }
     });
 
     languageConf = new Compartment();
     readOnlyConf = new Compartment();
     themeConf = new Compartment();
     fontConf = new Compartment();
-    // [v2.4.0] Word Wrap Compartment
     wrapConf = new Compartment();
-    // [v2.8.0] Vim Compartment: 런타임에 Vim 모드를 동적 on/off
     vimConf = new Compartment();
 }
 
 // ==========================================
-// WebMemo Pro Logic - App.js (Phase 2)
+// WebMemo Pro Logic - App.js
 // ==========================================
 
 const STORAGE_KEY = 'webmemo_data';
+const SNAPSHOTS_KEY = 'webmemo_snapshots';
+const ALLOWED_THEMES = new Set(['white', 'dark', 'monokai', 'solarized-light', 'solarized-dark']);
+const TAB_ID_REGEX = /^tab_[a-zA-Z0-9_-]{1,64}$/;
+const MAX_RESTORE_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_RESTORE_TABS = 200;
+const MAX_TAB_TITLE_LEN = 255;
+const MAX_TAB_LANG_LEN = 64;
+const MAX_PREVIEW_CHARS = 100000;
+const MERMAID_CACHE_LIMIT = 50;
+const TEXT_EXTENSIONS = new Set([
+    'txt', 'md', 'markdown', 'js', 'ts', 'jsx', 'tsx', 'css', 'html', 'htm', 'xml', 'json',
+    'py', 'java', 'c', 'cpp', 'h', 'rs', 'go', 'rb', 'php', 'sh', 'bat', 'yaml', 'yml',
+    'toml', 'ini', 'cfg', 'log', 'csv', 'sql', 'svg'
+]);
+const WEBMEMO_ESC_DOLLAR_TOKEN = 'WEBMEMO_ESC_DOLLAR_9F3A7C';
+
+let tabIdSeq = 0;
+function createTabId() {
+    return `tab_${Date.now()}_${++tabIdSeq}`;
+}
+
+// [5차 감사 4] 새 탭 제목 i18n 연동 (TDZ 방지를 위해 상단 선언)
+const newTabTitles = { 'ko': '새 문서', 'en': 'Untitled', 'ja': '新規', 'zh-TW': '新檔案', 'zh-CN': '新文件' };
 
 function detectInitialLanguage() {
-    const navLang = navigator.language.toLowerCase();
+    const navLang = (navigator.language || 'en').toLowerCase();
     if (navLang.startsWith('ko')) return 'ko';
     if (navLang.startsWith('ja')) return 'ja';
     if (navLang.startsWith('zh-tw') || navLang.startsWith('zh-hk')) return 'zh-TW';
@@ -92,18 +116,47 @@ function detectInitialLanguage() {
     return 'en'; // Fallback
 }
 
+function getDefaultTabTitle(index = 1, langCode = null) {
+    const lang = langCode || (typeof appData !== 'undefined' ? appData.uiLang : 'ko');
+    const base = newTabTitles[lang] || 'Untitled';
+    return `${base} ${index}`;
+}
+
+function escapeRegExp(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isDefaultTabTitle(title) {
+    if (typeof title !== 'string') return false;
+    const trimmed = title.trim();
+    const prefixes = ['무제', ...Object.values(newTabTitles)];
+    return prefixes.some((prefix) => new RegExp(`^${escapeRegExp(prefix)}(?:\\s*\\d+)?$`).test(trimmed));
+}
+
 // Default Data Structure
+const initialUiLang = detectInitialLanguage();
 let appData = {
     tabs: [
-        { id: 'tab_' + Date.now(), title: '무제 1', content: '', lang: 'text/plain', readonly: false, handle: null }
+        {
+            id: createTabId(),
+            title: getDefaultTabTitle(1, initialUiLang),
+            content: '',
+            lang: 'Plain Text',
+            markdownMode: false,
+            readonly: false,
+            isModified: false,
+            handle: null,
+            scrollTop: 0,
+            previewScrollTop: 0
+        }
     ],
     activeTabId: null,
     theme: 'white',
     markdownMode: false,
     fontSize: 14,
-    uiLang: detectInitialLanguage(), // Auto-detect UI Language
-    wordWrap: false, // [v2.4.0] Word Wrap 상태 (기본: OFF, 코딩 시 줄바꿈 없음)
-    vimMode: false // [v2.8.0] Vim 모드 상태 (기본: OFF, 일반 사용자 보호)
+    uiLang: initialUiLang,
+    wordWrap: false,
+    vimMode: false
 };
 
 // ==========================================
@@ -130,11 +183,21 @@ const i18nDict = {
         'btn-zoom-in': '글꼴 확대 (Ctrl++)',
         'btn-zen': '젠 모드 (전체화면) (F11)',
         'btn-markdown': '마크다운 모드 전환 (Ctrl+M)',
+        'btn-toc-toggle': '목차 (TOC) 토글',
+        'label-toc-toggle': '목차',
+        'btn-tab-scroll-left': '이전 탭으로 스크롤',
+        'btn-tab-scroll-right': '다음 탭으로 스크롤',
+        'label-close-tab': '탭 닫기',
+        'label-tabs': '열린 문서 탭',
+        'label-preview': '마크다운 미리보기',
+        'label-resizer': '에디터와 미리보기 크기 조절',
         'btn-add-tab': '새 탭',
         'btn-undo-tab': '방금 닫은 탭 복구 (Ctrl+Shift+T)',
         'ui-lang-select': '인터페이스 언어',
         'lang-select': '언어 구문 강조',
         'theme-select': '테마 변경',
+        'wrap-toggle-container': '자동 줄바꿈 (Word Wrap)',
+        'vim-toggle-container': 'Vim 모드 (Terminal-style Editing)',
         'status-ready': '준비됨',
         'status-saving': '저장중...',
         'status-saved': '저장됨',
@@ -142,6 +205,8 @@ const i18nDict = {
         'search-title': '찾기 / 바꾸기',
         'search-placeholder': '검색어 입력...',
         'replace-placeholder': '바꿀 내용...',
+        'btn-search-prev': '이전 찾기',
+        'btn-search-next': '다음 찾기',
         'btn-replace': '바꾸기',
         'btn-replace-all': '모두 바꾸기',
         'stats-char': '글자',
@@ -155,11 +220,13 @@ const i18nDict = {
         'label-wordwrap': '줄바꿈',
         'prompt-rename': '탭 이름 변경 (확장자 포함 시 구문 색상이 자동 감지됩니다):',
         'msg-tab-renamed': '탭 이름 변경됨',
+        'msg-tab-renamed-detached': '이름 변경됨 (원본 파일 연결 해제): {name}',
         'msg-tab-reordered': '탭 순서 변경됨',
         'msg-tab-closed': '탭 닫힘',
         'msg-tab-restored': '닫은 탭 복구됨',
         'msg-no-tab-restore': '복구할 탭이 없습니다',
         'msg-file-opened': '파일 열기 성공',
+        'msg-file-opened-name': '📂 {name} 열림',
         'msg-file-saved': '저장 성공',
         'msg-file-downloaded': '다운로드 저장 성공 (호환 모드)',
         'msg-file-save-failed': '저장 실패 (권한 필요)',
@@ -175,7 +242,29 @@ const i18nDict = {
         'msg-vim-off': '일반 모드',
         'msg-text-only': '텍스트 파일만 열 수 있습니다',
         'prompt-save-name': '파일 이름을 지정해주세요 (구문 색상이 자동 적용됩니다):',
-        'toc-title': '목차'
+        'toc-title': '목차',
+        'msg-drop-files': '📂 파일을 여기에 놓으세요',
+        'msg-font-size': '글꼴 크기: {size}px',
+        'msg-lang-changed': '언어: {lang}',
+        'msg-preview-too-large': '⚠️ 문서가 너무 큽니다 (100KB 초과). 마크다운 프리뷰가 비활성화되었습니다.',
+        'msg-mermaid-error': '⚠️ Mermaid 구문 오류:',
+        'msg-katex-error': '⚠️ KaTeX 오류:',
+        'msg-replaced-one': '1개 변경됨',
+        'msg-replaced-count': '{count}개 변경됨',
+        'msg-search-no-results': '결과 없음',
+        'msg-cut-done': '잘라내기 완료',
+        'msg-copy-done': '복사 완료',
+        'msg-paste-done': '붙여넣기 완료',
+        'msg-recovery-banner': '브라우저 저장소 저장에 실패했습니다. 재시도하거나 JSON 백업을 다운로드하세요.',
+        'btn-recovery-retry': '재시도',
+        'btn-recovery-download': 'JSON 백업 다운로드',
+        'btn-recovery-dismiss': '닫기',
+        'msg-recovery-downloaded': '비상 JSON 백업을 다운로드했습니다',
+        'msg-boot-failed': '에디터 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요.',
+        'btn-boot-retry': '다시 시도',
+        'btn-force-preview': '그래도 미리보기',
+        'msg-restore-too-large': '백업 파일이 너무 큽니다 (최대 50MB)',
+        'confirm-restore': '현재 작업 공간에 미저장 변경사항이나 읽기 전용 탭이 있습니다. 백업 파일로 덮어쓰시겠습니까?'
     },
     'en': {
         'btn-new': 'New File (Ctrl+N)',
@@ -197,11 +286,21 @@ const i18nDict = {
         'btn-zoom-in': 'Zoom In (Ctrl++)',
         'btn-zen': 'Zen Mode (Fullscreen) (F11)',
         'btn-markdown': 'Toggle Markdown (Ctrl+M)',
+        'btn-toc-toggle': 'Toggle Table of Contents (TOC)',
+        'label-toc-toggle': 'TOC',
+        'btn-tab-scroll-left': 'Scroll tabs left',
+        'btn-tab-scroll-right': 'Scroll tabs right',
+        'label-close-tab': 'Close tab',
+        'label-tabs': 'Open document tabs',
+        'label-preview': 'Markdown preview',
+        'label-resizer': 'Resize editor and preview panes',
         'btn-add-tab': 'New Tab',
         'btn-undo-tab': 'Restore Closed Tab (Ctrl+Shift+T)',
         'ui-lang-select': 'UI Language',
         'lang-select': 'Syntax Highlighting',
         'theme-select': 'Change Theme',
+        'wrap-toggle-container': 'Word Wrap',
+        'vim-toggle-container': 'Vim Mode (Terminal-style Editing)',
         'status-ready': 'Ready',
         'status-saving': 'Saving...',
         'status-saved': 'Saved',
@@ -209,6 +308,8 @@ const i18nDict = {
         'search-title': 'Find & Replace',
         'search-placeholder': 'Find...',
         'replace-placeholder': 'Replace with...',
+        'btn-search-prev': 'Previous Match',
+        'btn-search-next': 'Next Match',
         'btn-replace': 'Replace',
         'btn-replace-all': 'Replace All',
         'stats-char': 'Char',
@@ -222,11 +323,13 @@ const i18nDict = {
         'label-wordwrap': 'Wrap',
         'prompt-rename': 'Rename tab (include extension for auto syntax detection):',
         'msg-tab-renamed': 'Tab renamed',
+        'msg-tab-renamed-detached': 'Renamed (detached from file): {name}',
         'msg-tab-reordered': 'Tab reordered',
         'msg-tab-closed': 'Tab closed',
         'msg-tab-restored': 'Closed tab restored',
         'msg-no-tab-restore': 'No tab to restore',
         'msg-file-opened': 'File opened',
+        'msg-file-opened-name': '📂 Opened {name}',
         'msg-file-saved': 'Saved successfully',
         'msg-file-downloaded': 'Downloaded (compatibility mode)',
         'msg-file-save-failed': 'Save failed (permission required)',
@@ -242,7 +345,29 @@ const i18nDict = {
         'msg-vim-off': 'Normal mode',
         'msg-text-only': 'Only text files can be opened',
         'prompt-save-name': 'Enter file name (syntax coloring will apply):',
-        'toc-title': 'Contents'
+        'toc-title': 'Contents',
+        'msg-drop-files': '📂 Drop files here',
+        'msg-font-size': 'Font size: {size}px',
+        'msg-lang-changed': 'Language: {lang}',
+        'msg-preview-too-large': '⚠️ Document too large (>100KB). Markdown preview is disabled.',
+        'msg-mermaid-error': '⚠️ Mermaid syntax error:',
+        'msg-katex-error': '⚠️ KaTeX error:',
+        'msg-replaced-one': 'Replaced 1 match',
+        'msg-replaced-count': 'Replaced {count} matches',
+        'msg-search-no-results': 'No results',
+        'msg-cut-done': 'Cut to clipboard',
+        'msg-copy-done': 'Copied to clipboard',
+        'msg-paste-done': 'Pasted from clipboard',
+        'msg-recovery-banner': 'Saving to browser storage failed. Retry or download a JSON backup.',
+        'btn-recovery-retry': 'Retry',
+        'btn-recovery-download': 'Download JSON Backup',
+        'btn-recovery-dismiss': 'Dismiss',
+        'msg-recovery-downloaded': 'Emergency JSON backup downloaded',
+        'msg-boot-failed': 'Failed to load editor modules. Check your network connection and retry.',
+        'btn-boot-retry': 'Retry',
+        'btn-force-preview': 'Preview Anyway',
+        'msg-restore-too-large': 'Backup file is too large (max 50MB)',
+        'confirm-restore': 'Current workspace has unsaved changes or read-only tabs. Overwrite with backup?'
     },
     'ja': {
         'btn-new': '新規ファイル (Ctrl+N)',
@@ -264,11 +389,21 @@ const i18nDict = {
         'btn-zoom-in': '拡大 (Ctrl++)',
         'btn-zen': '禅モード (全画面) (F11)',
         'btn-markdown': 'Markdown 切り替え (Ctrl+M)',
+        'btn-toc-toggle': '目次 (TOC) 切り替え',
+        'label-toc-toggle': '目次',
+        'btn-tab-scroll-left': '左にスクロール',
+        'btn-tab-scroll-right': '右にスクロール',
+        'label-close-tab': 'タブを閉じる',
+        'label-tabs': '開いているドキュメントタブ',
+        'label-preview': 'Markdown プレビュー',
+        'label-resizer': 'エディターとプレビューの幅を調整',
         'btn-add-tab': '新しいタブ',
         'btn-undo-tab': '閉じたタブを復元 (Ctrl+Shift+T)',
         'ui-lang-select': 'UI 言語',
         'lang-select': '構文のハイライト',
         'theme-select': 'テーマの変更',
+        'wrap-toggle-container': '折り返し (Word Wrap)',
+        'vim-toggle-container': 'Vim モード (Terminal-style Editing)',
         'status-ready': '準備完了',
         'status-saving': '保存中...',
         'status-saved': '保存しました',
@@ -276,6 +411,8 @@ const i18nDict = {
         'search-title': '検索と置換',
         'search-placeholder': '検索...',
         'replace-placeholder': '置換...',
+        'btn-search-prev': '前を検索',
+        'btn-search-next': '次を検索',
         'btn-replace': '置換',
         'btn-replace-all': 'すべて置換',
         'stats-char': '文字',
@@ -289,11 +426,13 @@ const i18nDict = {
         'label-wordwrap': '折返し',
         'prompt-rename': 'タブ名を変更 (拡張子を含めると構文が自動検出されます):',
         'msg-tab-renamed': 'タブ名を変更しました',
+        'msg-tab-renamed-detached': '名前変更 (元ファイル連携解除): {name}',
         'msg-tab-reordered': 'タブの順序を変更しました',
         'msg-tab-closed': 'タブを閉じました',
         'msg-tab-restored': '閉じたタブを復元しました',
         'msg-no-tab-restore': '復元するタブがありません',
         'msg-file-opened': 'ファイルを開きました',
+        'msg-file-opened-name': '📂 {name} を開きました',
         'msg-file-saved': '保存しました',
         'msg-file-downloaded': 'ダウンロード保存 (互換モード)',
         'msg-file-save-failed': '保存に失敗しました (権限が必要)',
@@ -309,7 +448,29 @@ const i18nDict = {
         'msg-vim-off': 'ノーマルモード',
         'msg-text-only': 'テキストファイルのみ開けます',
         'prompt-save-name': 'ファイル名を入力してください (構文カラーが自動適用されます):',
-        'toc-title': '目次'
+        'toc-title': '目次',
+        'msg-drop-files': '📂 ここにファイルをドロップ',
+        'msg-font-size': 'フォントサイズ: {size}px',
+        'msg-lang-changed': '言語: {lang}',
+        'msg-preview-too-large': '⚠️ ドキュメントが大きすぎます (100KB超過)。Markdownプレビューを無効化しました。',
+        'msg-mermaid-error': '⚠️ Mermaid 構文エラー:',
+        'msg-katex-error': '⚠️ KaTeX エラー:',
+        'msg-replaced-one': '1件置換しました',
+        'msg-replaced-count': '{count}件置換しました',
+        'msg-search-no-results': '結果なし',
+        'msg-cut-done': '切り取りました',
+        'msg-copy-done': 'コピーしました',
+        'msg-paste-done': '貼り付けました',
+        'msg-recovery-banner': 'ブラウザストレージへの保存に失敗しました。再試行するか JSON バックアップをダウンロードしてください。',
+        'btn-recovery-retry': '再試行',
+        'btn-recovery-download': 'JSONバックアップをダウンロード',
+        'btn-recovery-dismiss': '閉じる',
+        'msg-recovery-downloaded': '緊急 JSON バックアップをダウンロードしました',
+        'msg-boot-failed': 'エディターモジュールの読み込みに失敗しました。ネットワーク接続を確認して再試行してください。',
+        'btn-boot-retry': '再試行',
+        'btn-force-preview': 'プレビューを表示',
+        'msg-restore-too-large': 'バックアップファイルが大きすぎます (最大 50MB)',
+        'confirm-restore': '現在のワークスペースに未保存の変更または読み取り専用タブがあります。バックアップで上書きしますか？'
     },
     'zh-TW': {
         'btn-new': '新檔案 (Ctrl+N)',
@@ -331,11 +492,21 @@ const i18nDict = {
         'btn-zoom-in': '放大 (Ctrl++)',
         'btn-zen': '全螢幕模式 (F11)',
         'btn-markdown': '切換 Markdown (Ctrl+M)',
+        'btn-toc-toggle': '切換目錄 (TOC)',
+        'label-toc-toggle': '目錄',
+        'btn-tab-scroll-left': '向左捲動分頁',
+        'btn-tab-scroll-right': '向右捲動分頁',
+        'label-close-tab': '關閉分頁',
+        'label-tabs': '已開啟的文件分頁',
+        'label-preview': 'Markdown 預覽',
+        'label-resizer': '調整編輯器與預覽寬度',
         'btn-add-tab': '新增分頁',
         'btn-undo-tab': '還原關閉的分頁 (Ctrl+Shift+T)',
         'ui-lang-select': '介面語言',
         'lang-select': '語法高亮',
         'theme-select': '變更主題',
+        'wrap-toggle-container': '自動換行 (Word Wrap)',
+        'vim-toggle-container': 'Vim 模式 (Terminal-style Editing)',
         'status-ready': '準備就緒',
         'status-saving': '儲存中...',
         'status-saved': '已儲存',
@@ -343,6 +514,8 @@ const i18nDict = {
         'search-title': '尋找與取代',
         'search-placeholder': '尋找...',
         'replace-placeholder': '取代為...',
+        'btn-search-prev': '上一個',
+        'btn-search-next': '下一個',
         'btn-replace': '取代',
         'btn-replace-all': '全部取代',
         'stats-char': '字元',
@@ -356,11 +529,13 @@ const i18nDict = {
         'label-wordwrap': '換行',
         'prompt-rename': '重新命名分頁 (包含副檔名可自動偵測語法):',
         'msg-tab-renamed': '分頁已重新命名',
+        'msg-tab-renamed-detached': '已重新命名 (已解除原檔連結): {name}',
         'msg-tab-reordered': '分頁已重新排序',
         'msg-tab-closed': '分頁已關閉',
         'msg-tab-restored': '已還原關閉的分頁',
         'msg-no-tab-restore': '沒有可還原的分頁',
         'msg-file-opened': '檔案已開啟',
+        'msg-file-opened-name': '📂 已開啟 {name}',
         'msg-file-saved': '儲存成功',
         'msg-file-downloaded': '下載儲存成功 (相容模式)',
         'msg-file-save-failed': '儲存失敗 (需要權限)',
@@ -376,7 +551,29 @@ const i18nDict = {
         'msg-vim-off': '一般模式',
         'msg-text-only': '僅能開啟文字檔案',
         'prompt-save-name': '請輸入檔案名稱 (語法色彩將自動套用):',
-        'toc-title': '目錄'
+        'toc-title': '目錄',
+        'msg-drop-files': '📂 將檔案拖放至此處',
+        'msg-font-size': '字型大小: {size}px',
+        'msg-lang-changed': '語言: {lang}',
+        'msg-preview-too-large': '⚠️ 文件過大 (超過 100KB)，已停用 Markdown 預覽。',
+        'msg-mermaid-error': '⚠️ Mermaid 語法錯誤:',
+        'msg-katex-error': '⚠️ KaTeX 錯誤:',
+        'msg-replaced-one': '已取代 1 處',
+        'msg-replaced-count': '已取代 {count} 處',
+        'msg-search-no-results': '找不到結果',
+        'msg-cut-done': '已剪下',
+        'msg-copy-done': '已複製',
+        'msg-paste-done': '已貼上',
+        'msg-recovery-banner': '儲存至瀏覽器空間失敗，請重試或下載 JSON 備份。',
+        'btn-recovery-retry': '重試',
+        'btn-recovery-download': '下載 JSON 備份',
+        'btn-recovery-dismiss': '關閉',
+        'msg-recovery-downloaded': '已下載緊急 JSON 備份',
+        'msg-boot-failed': '無法載入編輯器模組，請檢查網路連線後重試。',
+        'btn-boot-retry': '重試',
+        'btn-force-preview': '仍然預覽',
+        'msg-restore-too-large': '備份檔案過大 (上限 50MB)',
+        'confirm-restore': '目前工作區有未儲存變更或唯讀分頁，確定要用備份覆蓋嗎？'
     },
     'zh-CN': {
         'btn-new': '新文件 (Ctrl+N)',
@@ -398,11 +595,21 @@ const i18nDict = {
         'btn-zoom-in': '放大 (Ctrl++)',
         'btn-zen': '全屏模式 (F11)',
         'btn-markdown': '切换 Markdown (Ctrl+M)',
+        'btn-toc-toggle': '切换目录 (TOC)',
+        'label-toc-toggle': '目录',
+        'btn-tab-scroll-left': '向左滚动标签页',
+        'btn-tab-scroll-right': '向右滚动标签页',
+        'label-close-tab': '关闭标签页',
+        'label-tabs': '打开的文档标签页',
+        'label-preview': 'Markdown 预览',
+        'label-resizer': '调整编辑器与预览宽度',
         'btn-add-tab': '新标签页',
         'btn-undo-tab': '恢复关闭的标签页 (Ctrl+Shift+T)',
         'ui-lang-select': '界面语言',
         'lang-select': '语法高亮',
         'theme-select': '更改主题',
+        'wrap-toggle-container': '自动换行 (Word Wrap)',
+        'vim-toggle-container': 'Vim 模式 (Terminal-style Editing)',
         'status-ready': '准备就绪',
         'status-saving': '保存中...',
         'status-saved': '已保存',
@@ -410,6 +617,8 @@ const i18nDict = {
         'search-title': '查找与替换',
         'search-placeholder': '查找...',
         'replace-placeholder': '替换为...',
+        'btn-search-prev': '上一个',
+        'btn-search-next': '下一个',
         'btn-replace': '替换',
         'btn-replace-all': '全部替换',
         'stats-char': '字符',
@@ -423,11 +632,13 @@ const i18nDict = {
         'label-wordwrap': '换行',
         'prompt-rename': '重命名标签页 (包含扩展名可自动检测语法):',
         'msg-tab-renamed': '标签页已重命名',
+        'msg-tab-renamed-detached': '已重命名 (已解除原文件关联): {name}',
         'msg-tab-reordered': '标签页已重新排序',
         'msg-tab-closed': '标签页已关闭',
         'msg-tab-restored': '已恢复关闭的标签页',
         'msg-no-tab-restore': '没有可恢复的标签页',
         'msg-file-opened': '文件已打开',
+        'msg-file-opened-name': '📂 已打开 {name}',
         'msg-file-saved': '保存成功',
         'msg-file-downloaded': '下载保存成功 (兼容模式)',
         'msg-file-save-failed': '保存失败 (需要权限)',
@@ -443,15 +654,43 @@ const i18nDict = {
         'msg-vim-off': '普通模式',
         'msg-text-only': '仅能打开文本文件',
         'prompt-save-name': '请输入文件名 (语法颜色将自动应用):',
-        'toc-title': '目录'
+        'toc-title': '目录',
+        'msg-drop-files': '📂 将文件拖放到此处',
+        'msg-font-size': '字体大小: {size}px',
+        'msg-lang-changed': '语言: {lang}',
+        'msg-preview-too-large': '⚠️ 文档过大 (超过 100KB)，已禁用 Markdown 预览。',
+        'msg-mermaid-error': '⚠️ Mermaid 语法错误:',
+        'msg-katex-error': '⚠️ KaTeX 错误:',
+        'msg-replaced-one': '已替换 1 处',
+        'msg-replaced-count': '已替换 {count} 处',
+        'msg-search-no-results': '无结果',
+        'msg-cut-done': '已剪切',
+        'msg-copy-done': '已复制',
+        'msg-paste-done': '已粘贴',
+        'msg-recovery-banner': '保存到浏览器存储失败，请重试或下载 JSON 备份。',
+        'btn-recovery-retry': '重试',
+        'btn-recovery-download': '下载 JSON 备份',
+        'btn-recovery-dismiss': '关闭',
+        'msg-recovery-downloaded': '已下载紧急 JSON 备份',
+        'msg-boot-failed': '无法加载编辑器模块，请检查网络连接后重试。',
+        'btn-boot-retry': '重试',
+        'btn-force-preview': '仍然预览',
+        'msg-restore-too-large': '备份文件过大 (上限 50MB)',
+        'confirm-restore': '当前工作区有未保存更改或只读标签页，确定要用备份覆盖吗？'
     }
 };
 
-// [v2.9.0] i18n 헬퍼: 딕셔너리 키를 간결하게 참조
-// 사용법: t('msg-tab-closed') → 현재 언어에 맞는 문자열 반환
 function t(key, fallback) {
     const dict = i18nDict[appData.uiLang] || i18nDict['ko'];
     return dict[key] || fallback || key;
+}
+
+function tf(key, vars = {}) {
+    let text = t(key);
+    for (const [k, v] of Object.entries(vars)) {
+        text = text.replace(`{${k}}`, String(v));
+    }
+    return text;
 }
 
 let closedTabs = []; // For Undo Tab Close
@@ -464,9 +703,14 @@ if (!appData.activeTabId && appData.tabs.length > 0) {
 // DOM Elements
 const editorTextarea = document.getElementById('editor');
 const preview = document.getElementById('preview');
+const tocEl = document.getElementById('md-toc');
+const tabBar = document.getElementById('tab-bar');
 const tabContainer = document.getElementById('tab-container');
 const btnAddTab = document.getElementById('btn-add-tab');
 const btnUndoTab = document.getElementById('btn-undo-tab');
+const btnTabScrollLeft = document.getElementById('btn-tab-scroll-left');
+const btnTabScrollRight = document.getElementById('btn-tab-scroll-right');
+const panelResizer = document.getElementById('panel-resizer');
 const cursorPosEl = document.getElementById('cursor-pos');
 const wordCountEl = document.getElementById('word-count');
 const charCountEl = document.getElementById('char-count');
@@ -474,92 +718,478 @@ const statusMsgEl = document.getElementById('status-msg');
 const themeSelect = document.getElementById('theme-select');
 const langSelect = document.getElementById('lang-select');
 const btnMarkdown = document.getElementById('btn-markdown');
+const btnTocToggle = document.getElementById('btn-toc-toggle');
 const btnReadonly = document.getElementById('btn-readonly');
-const fileInput = document.getElementById('file-input');
 const restoreInput = document.getElementById('restore-input');
+const confirmBackdrop = document.getElementById('confirm-backdrop');
+const confirmModal = document.getElementById('confirm-modal');
 
-// [v2.5.1] IndexedDB 저장 함수 (2차 감사 반영)
-// [2차 감사 1] 비상 백업 세션당 1회 제한 (emergencyTriggered 플래그)
-// [2차 감사 2] FileHandle 객체 원복 — IndexedDB는 structured clone으로 정상 직렬화 지원
-let emergencyTriggered = false; // 비상 백업 스팸 방지 플래그
+// Turn 2 UI / Session State
+let draggingTabId = null;
+let userTocOpen = typeof window !== 'undefined' ? window.innerWidth > 768 : true;
+let editorSplitPercent = 50;
+const forcedPreviewTabIds = new Set();
+const tabEditorStates = new Map();
+const mermaidSvgCache = new Map();
+let lastFocusedBeforeConfirm = null;
+let activeRenameCommit = null;
 
-async function saveToStorage() {
-    // FileHandle 객체는 IndexedDB의 structured clone으로 완벽하게 직렬화됨
-    const dataToSave = { ...appData };
-    try {
-        await localforage.setItem(STORAGE_KEY, dataToSave);
-        // [4차 감사 4] 저장 성공 시 비상 백업 플래그 초기화
-        emergencyTriggered = false;
+// ==========================================
+// Runtime DI Adapters & Diagnostics (DBG-F001 / DBG-F009)
+// ==========================================
+let storageInstance = null;
+let saveInFlight = null;
+let saveQueued = false;
+let saveCycleCount = 0;
+let pendingEmergencyOffer = false;
+let lastStorageError = null;
+let lastBootError = null;
+let purifyHookRegistered = false;
+let purifyHookCount = 0;
+let eventListenersBound = false;
+let searchControllerBound = false;
+let lifecycleListenersBound = false;
+let bootRetryBound = false;
 
-        // [v2.7.0] 로컬 타임머신: 탭별 최근 10개 스냅샷 자동 저장
-        // 내용이 변경된 탭만 스냅샷 추가 (저장소 효율 유지)
-        try {
-            const snapshots = (await localforage.getItem('webmemo_snapshots')) || {};
-            appData.tabs.forEach(tab => {
-                if (!snapshots[tab.id]) snapshots[tab.id] = [];
-                const history = snapshots[tab.id];
-                const lastSnap = history.length > 0 ? history[history.length - 1] : null;
-                // 마지막 스냅샷과 내용이 다를 때만 추가
-                if (!lastSnap || lastSnap.content !== tab.content) {
-                    history.push({
-                        content: tab.content,
-                        title: tab.title,
-                        timestamp: new Date().toISOString()
-                    });
+function createStorageInstance() {
+    if (typeof localforage === 'undefined') {
+        throw new Error('localforage is not available');
+    }
+    return localforage.createInstance({
+        name: 'WebMemoPro',
+        storeName: 'workspace_data'
+    });
+}
+
+function createDefaultAdapters() {
+    return {
+        storageAdapter: {
+            ensureInstance() {
+                if (!storageInstance) {
+                    storageInstance = createStorageInstance();
                 }
-                // 최대 10개 유지 (FIFO) - push 수행 여부와 무관하게 항상 검사
-                while (history.length > 10) history.shift();
-            });
-            // 삭제된 탭의 스냅샷 정리
-            const activeIds = new Set(appData.tabs.map(t => t.id));
-            Object.keys(snapshots).forEach(id => {
-                if (!activeIds.has(id)) delete snapshots[id];
-            });
-            await localforage.setItem('webmemo_snapshots', snapshots);
-        } catch (snapErr) {
-            console.warn('Snapshot save failed (non-critical)', snapErr);
-        }
-
-        const savedMsg = i18nDict[appData.uiLang] ? i18nDict[appData.uiLang]['status-saved'] : '저장됨';
-        showStatus(savedMsg);
-    } catch (err) {
-        console.error('Save to IndexedDB failed', err);
-        const errMsg = i18nDict[appData.uiLang] ? i18nDict[appData.uiLang]['status-error'] : '저장 오류';
-        // [2차 감사 1] 비상 백업 세션당 1회만 실행
-        if (!emergencyTriggered) {
-            emergencyTriggered = true;
-            showStatus(errMsg + ' - 비상 백업 1회 다운로드');
-            try {
-                const backupData = { ...appData, tabs: appData.tabs.map(t => ({ ...t, handle: null })) };
-                const emergencyData = JSON.stringify(backupData, null, 2);
-                const blob = new Blob([emergencyData], { type: 'application/json' });
+                return storageInstance;
+            },
+            reset() {
+                // 주의: dropInstance()는 데이터를 삭제하므로 절대 호출하지 않는다.
+                storageInstance = createStorageInstance();
+                return storageInstance;
+            },
+            async getItem(key) {
+                return this.ensureInstance().getItem(key);
+            },
+            async setItem(key, value) {
+                return this.ensureInstance().setItem(key, value);
+            },
+            async ready() {
+                return this.ensureInstance().ready();
+            },
+            driver() {
+                return storageInstance && typeof storageInstance.driver === 'function' ? storageInstance.driver() : null;
+            }
+        },
+        lifecycleAdapter: {
+            getVisibilityState() {
+                return document.visibilityState;
+            },
+            delay(ms) {
+                return new Promise((resolve) => setTimeout(resolve, ms));
+            }
+        },
+        downloadAdapter: {
+            downloadBlob(content, filename, mimeType) {
+                const blob = new Blob([content], { type: mimeType });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `webmemo_emergency_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
+                a.download = filename;
                 document.body.appendChild(a);
                 a.click();
-                setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
-            } catch (backupErr) {
-                console.error('Emergency backup also failed', backupErr);
+                setTimeout(() => {
+                    if (a.parentNode) a.parentNode.removeChild(a);
+                    URL.revokeObjectURL(url);
+                }, 100);
             }
-        } else {
-            showStatus(errMsg + ' - 용량 부족 (데이터 정리 필요)');
+        },
+        confirmAdapter: {
+            confirm(message) {
+                return window.confirm(message);
+            }
+        }
+    };
+}
+
+let runtimeAdapters = createDefaultAdapters();
+
+function classifyStorageError(err) {
+    const name = err && err.name ? String(err.name) : '';
+    const msg = err && err.message ? String(err.message) : '';
+    if (
+        name === 'InvalidStateError' ||
+        name === 'AbortError' ||
+        name === 'TransactionInactiveError' ||
+        /closing|transaction|database connection/i.test(msg)
+    ) {
+        return 'transient';
+    }
+    if (name === 'DataCloneError' || /could not be cloned|DataCloneError/i.test(msg)) {
+        return 'clone';
+    }
+    if (
+        name === 'QuotaExceededError' ||
+        name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        /quota/i.test(msg)
+    ) {
+        return 'quota';
+    }
+    return 'other';
+}
+
+function buildPersistableState(stripHandles = false) {
+    return {
+        tabs: appData.tabs.map((tab) => ({
+            id: tab.id,
+            title: tab.title,
+            content: tab.content,
+            lang: tab.lang,
+            markdownMode: !!tab.markdownMode,
+            readonly: !!tab.readonly,
+            isModified: !!tab.isModified,
+            handle: stripHandles ? null : (tab.handle && typeof tab.handle.queryPermission === 'function' ? tab.handle : null),
+            scrollTop: Number.isFinite(tab.scrollTop) ? tab.scrollTop : 0,
+            previewScrollTop: Number.isFinite(tab.previewScrollTop) ? tab.previewScrollTop : 0
+        })),
+        activeTabId: appData.activeTabId,
+        theme: appData.theme,
+        markdownMode: !!appData.markdownMode,
+        fontSize: appData.fontSize,
+        uiLang: appData.uiLang,
+        wordWrap: !!appData.wordWrap,
+        vimMode: !!appData.vimMode
+    };
+}
+
+function sanitizeWorkspaceData(raw, options = {}) {
+    const { preserveHandles = false, requireTabs = false } = options;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('Invalid workspace payload');
+    }
+
+    const rawTabs = raw.tabs;
+    if (requireTabs && (!Array.isArray(rawTabs) || rawTabs.length === 0)) {
+        throw new Error('Workspace tabs must be a non-empty array');
+    }
+    if (requireTabs && rawTabs.length > MAX_RESTORE_TABS) {
+        throw new Error(`Workspace exceeds max tab limit (${MAX_RESTORE_TABS})`);
+    }
+
+    const uiLang = typeof raw.uiLang === 'string' && Object.prototype.hasOwnProperty.call(i18nDict, raw.uiLang)
+        ? raw.uiLang
+        : detectInitialLanguage();
+    const theme = typeof raw.theme === 'string' && ALLOWED_THEMES.has(raw.theme) ? raw.theme : 'white';
+    const rawFontSize = Number(raw.fontSize);
+    const fontSize = Number.isFinite(rawFontSize) ? Math.min(40, Math.max(10, Math.round(rawFontSize))) : 14;
+
+    const usedIds = new Set();
+    const idMap = new Map();
+    const sourceTabs = (Array.isArray(rawTabs) && rawTabs.length > 0 ? rawTabs : appData.tabs).slice(0, MAX_RESTORE_TABS);
+    const requestedActiveId = typeof raw.activeTabId === 'string' ? raw.activeTabId : '';
+
+    const sanitizedTabs = sourceTabs.map((item, idx) => {
+        const src = item && typeof item === 'object' && !Array.isArray(item) ? item : {};
+        const rawId = typeof src.id === 'string' ? src.id : '';
+        let safeId = (TAB_ID_REGEX.test(rawId) && !usedIds.has(rawId)) ? rawId : createTabId();
+        while (usedIds.has(safeId)) {
+            safeId = createTabId();
+        }
+        usedIds.add(safeId);
+        if (rawId && !idMap.has(rawId)) {
+            idMap.set(rawId, safeId);
+        }
+
+        const rawTitle = typeof src.title === 'string' && src.title.trim() !== ''
+            ? src.title.trim().slice(0, MAX_TAB_TITLE_LEN)
+            : getDefaultTabTitle(idx + 1, uiLang);
+        const rawLang = typeof src.lang === 'string' && src.lang.trim() !== ''
+            ? src.lang.trim().slice(0, MAX_TAB_LANG_LEN)
+            : 'Plain Text';
+        const migratedLang = rawLang === 'text/plain' ? 'Plain Text' : rawLang;
+        const safeHandle = preserveHandles && src.handle && typeof src.handle.queryPermission === 'function' ? src.handle : null;
+        const tabMarkdownMode = typeof src.markdownMode === 'boolean'
+            ? src.markdownMode
+            : (migratedLang === 'Markdown' || ((rawId === requestedActiveId || (!requestedActiveId && idx === 0)) && !!raw.markdownMode));
+
+        return {
+            id: safeId,
+            title: rawTitle,
+            content: typeof src.content === 'string' ? src.content : '',
+            lang: migratedLang,
+            markdownMode: tabMarkdownMode,
+            readonly: !!src.readonly,
+            isModified: !!src.isModified,
+            handle: safeHandle,
+            scrollTop: Number.isFinite(src.scrollTop) ? Math.max(0, src.scrollTop) : 0,
+            previewScrollTop: Number.isFinite(src.previewScrollTop) ? Math.max(0, src.previewScrollTop) : 0
+        };
+    });
+
+    const remappedActiveId = idMap.get(requestedActiveId) || requestedActiveId;
+    const activeTab = sanitizedTabs.find((t) => t.id === remappedActiveId) || sanitizedTabs[0];
+
+    return {
+        tabs: sanitizedTabs,
+        activeTabId: activeTab.id,
+        theme,
+        markdownMode: !!activeTab.markdownMode,
+        fontSize,
+        uiLang,
+        wordWrap: !!raw.wordWrap,
+        vimMode: !!raw.vimMode
+    };
+}
+
+function showRecoveryBanner() {
+    const banner = document.getElementById('recovery-banner');
+    const msgEl = document.getElementById('recovery-banner-msg');
+    if (msgEl) msgEl.textContent = t('msg-recovery-banner');
+    if (banner) banner.classList.remove('hidden');
+}
+
+function hideRecoveryBanner() {
+    const banner = document.getElementById('recovery-banner');
+    if (banner) banner.classList.add('hidden');
+}
+
+function downloadEmergencyBackupManual() {
+    const backupData = buildPersistableState(true);
+    const filename = `webmemo_emergency_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
+    runtimeAdapters.downloadAdapter.downloadBlob(JSON.stringify(backupData, null, 2), filename, 'application/json');
+    pendingEmergencyOffer = false;
+    hideRecoveryBanner();
+    showStatus(t('msg-recovery-downloaded'));
+}
+
+async function shrinkSnapshotsForQuota() {
+    try {
+        const existing = await runtimeAdapters.storageAdapter.getItem(SNAPSHOTS_KEY);
+        if (!existing || typeof existing !== 'object' || Array.isArray(existing)) return;
+        const trimmed = Object.create(null);
+        const activeIds = new Set(appData.tabs.map((tab) => tab.id));
+        for (const tabId of activeIds) {
+            if (!Object.prototype.hasOwnProperty.call(existing, tabId)) continue;
+            const list = existing[tabId];
+            if (Array.isArray(list) && list.length > 0) {
+                trimmed[tabId] = list.slice(-2);
+            }
+        }
+        await runtimeAdapters.storageAdapter.setItem(SNAPSHOTS_KEY, trimmed);
+    } catch (e) {
+        try {
+            await runtimeAdapters.storageAdapter.setItem(SNAPSHOTS_KEY, {});
+        } catch (ignored) { }
+    }
+}
+
+async function updateTimeMachineSnapshots() {
+    try {
+        const rawSnapshots = await runtimeAdapters.storageAdapter.getItem(SNAPSHOTS_KEY);
+        const snapshots = Object.create(null);
+        const activeIds = new Set(appData.tabs.map((tab) => tab.id));
+
+        if (rawSnapshots && typeof rawSnapshots === 'object' && !Array.isArray(rawSnapshots)) {
+            for (const id of activeIds) {
+                if (Object.prototype.hasOwnProperty.call(rawSnapshots, id) && Array.isArray(rawSnapshots[id])) {
+                    snapshots[id] = rawSnapshots[id].slice();
+                }
+            }
+        }
+
+        appData.tabs.forEach((tab) => {
+            if (!snapshots[tab.id]) snapshots[tab.id] = [];
+            const historyList = snapshots[tab.id];
+            const lastSnap = historyList.length > 0 ? historyList[historyList.length - 1] : null;
+            if (!lastSnap || lastSnap.content !== tab.content) {
+                historyList.push({
+                    content: tab.content,
+                    title: tab.title,
+                    timestamp: new Date().toISOString()
+                });
+            }
+            while (historyList.length > 10) historyList.shift();
+        });
+
+        await runtimeAdapters.storageAdapter.setItem(SNAPSHOTS_KEY, snapshots);
+    } catch (snapErr) {
+        console.warn('Snapshot save failed (non-critical)', snapErr);
+    }
+}
+
+async function saveMainDataWithRecovery() {
+    let stripHandles = false;
+    try {
+        await runtimeAdapters.storageAdapter.setItem(STORAGE_KEY, buildPersistableState(stripHandles));
+        return;
+    } catch (err) {
+        const category = classifyStorageError(err);
+        if (category === 'transient') {
+            const backoffs = [150, 300];
+            let lastErr = err;
+            for (let attempt = 0; attempt < backoffs.length; attempt++) {
+                await runtimeAdapters.lifecycleAdapter.delay(backoffs[attempt]);
+                runtimeAdapters.storageAdapter.reset();
+                try {
+                    await runtimeAdapters.storageAdapter.setItem(STORAGE_KEY, buildPersistableState(stripHandles));
+                    return;
+                } catch (retryErr) {
+                    lastErr = retryErr;
+                    if (classifyStorageError(retryErr) === 'clone') {
+                        stripHandles = true;
+                        await runtimeAdapters.storageAdapter.setItem(STORAGE_KEY, buildPersistableState(true));
+                        return;
+                    }
+                    if (classifyStorageError(retryErr) !== 'transient') {
+                        throw retryErr;
+                    }
+                }
+            }
+            throw lastErr;
+        }
+        if (category === 'clone') {
+            await runtimeAdapters.storageAdapter.setItem(STORAGE_KEY, buildPersistableState(true));
+            return;
+        }
+        if (category === 'quota') {
+            await shrinkSnapshotsForQuota();
+            await runtimeAdapters.storageAdapter.setItem(STORAGE_KEY, buildPersistableState(stripHandles));
+            return;
+        }
+        throw err;
+    }
+}
+
+async function executeSaveWithRecovery() {
+    saveCycleCount++;
+    try {
+        await saveMainDataWithRecovery();
+        lastStorageError = null;
+        pendingEmergencyOffer = false;
+        hideRecoveryBanner();
+        await updateTimeMachineSnapshots();
+        showStatus(t('status-saved'));
+    } catch (err) {
+        console.error('Save to IndexedDB failed', err);
+        lastStorageError = {
+            name: err && err.name ? err.name : 'Error',
+            message: err && err.message ? err.message : String(err),
+            category: classifyStorageError(err)
+        };
+        pendingEmergencyOffer = true;
+        showStatus(t('status-error'));
+        // 백그라운드 탭에서는 절대 a.click() 자동 다운로드를 실행하지 않음 (DBG-F001)
+        if (runtimeAdapters.lifecycleAdapter.getVisibilityState() === 'visible') {
+            showRecoveryBanner();
         }
     }
+}
+
+function enqueueSave() {
+    if (saveInFlight) {
+        saveQueued = true;
+        return saveInFlight;
+    }
+    saveInFlight = (async () => {
+        do {
+            saveQueued = false;
+            await executeSaveWithRecovery();
+        } while (saveQueued);
+    })().finally(() => {
+        saveInFlight = null;
+    });
+    return saveInFlight;
+}
+
+async function saveToStorage() {
+    return enqueueSave();
+}
+
+function flushPendingSave() {
+    if (window.saveTimer) {
+        clearTimeout(window.saveTimer);
+        window.saveTimer = null;
+        return enqueueSave();
+    }
+    return saveInFlight || Promise.resolve();
 }
 
 // Load from IndexedDB
 async function loadFromStorage() {
     try {
-        const data = await localforage.getItem(STORAGE_KEY);
+        const data = await runtimeAdapters.storageAdapter.getItem(STORAGE_KEY);
         if (data) {
-            // Support backwards compatibility for older JSON strings
             const parsed = typeof data === 'string' ? JSON.parse(data) : data;
-            appData = { ...appData, ...parsed };
+            appData = sanitizeWorkspaceData(parsed, { preserveHandles: true, requireTabs: false });
         }
     } catch (e) {
         console.error('Failed to parse local storage data', e);
+    }
+}
+
+function getActiveTab() {
+    return appData.tabs.find((t) => t.id === appData.activeTabId) || null;
+}
+
+function syncDirtyVisual(tabId, isModified) {
+    if (!tabId) return;
+    const selector = `.tab[data-id="${CSS.escape(tabId)}"]`;
+    const tabEl = document.querySelector(selector);
+    if (tabEl) {
+        tabEl.classList.toggle('modified', !!isModified);
+        const titleEl = tabEl.querySelector('.tab-title');
+        if (titleEl) titleEl.classList.toggle('modified', !!isModified);
+    }
+}
+
+function syncUndoTabState() {
+    if (btnUndoTab) {
+        btnUndoTab.disabled = closedTabs.length === 0;
+    }
+}
+
+function syncTocVisibility(hasHeadings) {
+    const isMd = !!appData.markdownMode;
+    if (btnTocToggle) {
+        btnTocToggle.classList.toggle('hidden', !isMd);
+        btnTocToggle.classList.toggle('active', !!(isMd && userTocOpen));
+        btnTocToggle.setAttribute('aria-expanded', (isMd && userTocOpen && hasHeadings) ? 'true' : 'false');
+        btnTocToggle.disabled = !hasHeadings;
+    }
+    if (tocEl) {
+        tocEl.classList.toggle('hidden', !(isMd && hasHeadings && userTocOpen));
+    }
+}
+
+function applySplitLayout() {
+    const editorWrapper = document.querySelector('.editor-wrapper');
+    if (!editorWrapper || !preview) return;
+    if (appData.markdownMode) {
+        editorWrapper.style.flex = `0 0 ${editorSplitPercent}%`;
+        preview.style.flex = '1 1 0%';
+    } else {
+        editorWrapper.style.flex = '';
+        preview.style.flex = '';
+    }
+}
+
+function syncMarkdownModeUI(tab = getActiveTab()) {
+    const enabled = !!(tab && tab.markdownMode);
+    appData.markdownMode = enabled;
+    btnMarkdown.classList.toggle('active', enabled);
+    btnMarkdown.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    preview.classList.toggle('hidden', !enabled);
+    if (panelResizer) panelResizer.classList.toggle('hidden', !enabled);
+    applySplitLayout();
+    if (!enabled) {
+        syncTocVisibility(false);
     }
 }
 
@@ -567,16 +1197,44 @@ function applyLanguage(langCode) {
     if (!i18nDict[langCode]) langCode = 'ko'; // fallback
     const dict = i18nDict[langCode];
 
-    // Toolbars & Buttons
+    const previousReadyStrings = new Set(Object.values(i18nDict).map((d) => d['status-ready']));
+
+    // Toolbars, Buttons & Banners
     for (const [id, text] of Object.entries(dict)) {
         const el = document.getElementById(id);
         if (el) {
             if (el.hasAttribute('title')) el.setAttribute('title', text);
-            if (el.tagName === 'SPAN' && el.id === 'search-title') el.textContent = text;
-            if (el.tagName === 'BUTTON' && el.id === 'btn-replace') el.textContent = text;
-            if (el.tagName === 'BUTTON' && el.id === 'btn-replace-all') el.textContent = text;
-            if (el.tagName === 'SPAN' && el.id === 'search-status') el.textContent = '';
+            if (el.hasAttribute('aria-label')) el.setAttribute('aria-label', text);
+            if (
+                (el.tagName === 'SPAN' && (el.id === 'search-title' || el.id === 'recovery-banner-msg' || el.id === 'boot-error-msg')) ||
+                (el.tagName === 'BUTTON' && (
+                    el.id === 'btn-replace' ||
+                    el.id === 'btn-replace-all' ||
+                    el.id === 'btn-recovery-retry' ||
+                    el.id === 'btn-recovery-download' ||
+                    el.id === 'btn-recovery-dismiss' ||
+                    el.id === 'btn-boot-retry' ||
+                    el.id === 'btn-force-preview'
+                ))
+            ) {
+                el.textContent = text;
+            }
         }
+    }
+
+    if (tabBar) tabBar.setAttribute('aria-label', dict['label-tabs'] || 'Open document tabs');
+    if (tabContainer) tabContainer.setAttribute('aria-label', dict['label-tabs'] || 'Open document tabs');
+    if (preview) preview.setAttribute('aria-label', dict['label-preview'] || 'Markdown preview');
+    if (tocEl) tocEl.setAttribute('aria-label', dict['toc-title'] || 'Contents');
+    if (panelResizer) panelResizer.setAttribute('aria-label', dict['label-resizer'] || 'Resize panes');
+    document.querySelectorAll('.tab-close').forEach((btn) => {
+        const tabTitle = btn.closest('.tab')?.querySelector('.tab-title')?.textContent || '';
+        btn.setAttribute('aria-label', tabTitle ? `${dict['label-close-tab']}: ${tabTitle}` : dict['label-close-tab']);
+    });
+
+    const searchStatusEl = document.getElementById('search-status');
+    if (searchStatusEl && !searchStatusEl.closest('#search-modal:not(.hidden)')) {
+        searchStatusEl.textContent = '';
     }
 
     // Placeholders
@@ -585,14 +1243,25 @@ function applyLanguage(langCode) {
     if (searchInput) searchInput.setAttribute('placeholder', dict['search-placeholder']);
     if (replaceInput) replaceInput.setAttribute('placeholder', dict['replace-placeholder']);
 
+    // DropZone label
+    const contentArea = document.getElementById('content-area');
+    if (contentArea) {
+        contentArea.setAttribute('data-drop-label', dict['msg-drop-files']);
+    }
+
+    // TOC title sync
+    const tocTitleEl = document.querySelector('#md-toc .md-toc-title');
+    if (tocTitleEl) {
+        tocTitleEl.textContent = `📑 ${dict['toc-title']}`;
+    }
+
     // Status Default
     const statusMsg = document.getElementById('status-msg');
-    if (statusMsg && statusMsg.textContent === i18nDict[appData.uiLang]['status-ready']) {
+    if (statusMsg && previousReadyStrings.has(statusMsg.textContent)) {
         statusMsg.textContent = dict['status-ready'];
     }
 
     // [감사 1-2] confirm modal innerHTML → textContent + DOM API로 변경
-    // 향후 i18n 딕셔너리에 사용자 입력이 혼입될 경우의 잠재적 XSS 벡터 원천 제거
     const cMsg = document.getElementById('confirm-msg');
     if (cMsg) {
         cMsg.textContent = '';
@@ -612,7 +1281,8 @@ function applyLanguage(langCode) {
     // Label override
     const mdLabel = document.getElementById('label-markdown');
     if (mdLabel) mdLabel.textContent = "Markdown";
-    // [v2.4.0] Word Wrap 토글 레이블 다국어 적용
+    const tocToggleLabel = document.getElementById('label-toc-toggle');
+    if (tocToggleLabel) tocToggleLabel.textContent = dict['label-toc-toggle'] || 'TOC';
     const wrapLabel = document.getElementById('label-wordwrap');
     if (wrapLabel) wrapLabel.textContent = dict['label-wordwrap'] || 'Wrap';
 
@@ -625,7 +1295,6 @@ function applyLanguage(langCode) {
     // Force stats update on language change
     if (cm) {
         updateStats();
-        // Force cursor coordinate string translation update
         const head = cm.state.selection.main.head;
         const line = cm.state.doc.lineAt(head);
         const strLine = i18nDict[appData.uiLang]['stats-line'] || 'Ln';
@@ -634,59 +1303,71 @@ function applyLanguage(langCode) {
     }
 }
 
-// Language Map for Auto Detection
-async function autoDetectSyntax(filename) {
-    const ext = filename.split('.').pop().toLowerCase();
+function detectLanguageNameFromFilename(filename) {
+    const hasDot = typeof filename === 'string' && filename.includes('.');
+    const ext = hasDot ? filename.split('.').pop().toLowerCase() : '';
+    const langDesc = ext && typeof languages !== 'undefined' && Array.isArray(languages)
+        ? languages.find((l) => (l.extensions && l.extensions.includes(ext)) || l.name.toLowerCase() === ext)
+        : null;
+    const langName = langDesc ? langDesc.name : 'Plain Text';
+    const isMarkdown = ext === 'md' || ext === 'markdown' || langName === 'Markdown';
+    return { ext, langDesc, langName, isMarkdown: !!isMarkdown };
+}
 
-    // Find language in CM6 languages data
-    const langDesc = languages.find(l => l.extensions.includes(ext) || l.name.toLowerCase() === ext);
-    let mime = 'text/plain';
+function ensureLangOption(langName) {
+    if (!langSelect) return;
+    const optionExists = Array.from(langSelect.options).some((opt) => opt.value === langName);
+    if (!optionExists) {
+        const newOption = document.createElement('option');
+        newOption.value = langName;
+        newOption.textContent = langName;
+        langSelect.appendChild(newOption);
+    }
+    langSelect.value = langName;
+}
 
+async function reconfigureEditorLanguage(langName, expectedTabId = null) {
+    if (!cm || !languageConf) return;
+    const safeLang = !langName || langName === 'text/plain' ? 'Plain Text' : langName;
+    const langDesc = safeLang === 'Plain Text' || typeof languages === 'undefined' || !Array.isArray(languages)
+        ? null
+        : languages.find((l) => l.name === safeLang || l.name.toLowerCase() === safeLang.toLowerCase() || (l.alias && l.alias.includes(safeLang.toLowerCase())));
     if (langDesc) {
         try {
-            const langSupport = await langDesc.load();
-            cm.dispatch({ effects: languageConf.reconfigure(langSupport) });
-            mime = langDesc.name;
-        } catch (e) { console.error('Failed to load language', e); }
+            const ls = await langDesc.load();
+            if (expectedTabId && appData.activeTabId !== expectedTabId) return;
+            cm.dispatch({ effects: languageConf.reconfigure(ls) });
+        } catch (e) {
+            console.error('Failed to load language', e);
+        }
     } else {
         cm.dispatch({ effects: languageConf.reconfigure([]) });
     }
+}
 
-    const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
-    if (activeTab) {
-        activeTab.lang = mime;
+// Language Map for Auto Detection
+async function autoDetectSyntax(filename, options = {}) {
+    const { skipSave = false, tab = getActiveTab() } = options;
+    const detected = detectLanguageNameFromFilename(filename);
 
-        // Ensure option exists in dropdown, else create it
-        let optionExists = Array.from(langSelect.options).some(opt => opt.value === mime);
-        if (!optionExists) {
-            const newOption = document.createElement('option');
-            newOption.value = mime;
-            newOption.textContent = mime;
-            langSelect.appendChild(newOption);
-        }
-        langSelect.value = mime;
+    if (!tab) return;
+    tab.lang = detected.langName;
+    tab.markdownMode = detected.isMarkdown;
 
-        if (ext === 'md' || ext === 'markdown') {
-            appData.markdownMode = true;
-            btnMarkdown.classList.add('active');
-            preview.classList.remove('hidden');
-        } else {
-            appData.markdownMode = false;
-            btnMarkdown.classList.remove('active');
-            preview.classList.add('hidden');
-        }
+    if (tab.id === appData.activeTabId) {
+        await reconfigureEditorLanguage(detected.langName, tab.id);
+        ensureLangOption(detected.langName);
+        syncMarkdownModeUI(tab);
         updateMarkdownPreview();
+    }
+    if (!skipSave) {
         saveToStorage();
     }
 }
 
 // [5차 감사 1] 에디터 확장 배열 생성 함수 분리
-// initCodeMirror와 loadActiveTabContent(탭 전환 시 setState)에서 공유 사용
-// 탭 전환 시 EditorState를 새로 생성하여 History 스택을 초기화하고
-// Undo/Redo 역사 출혈(History Bleed) 방지
 function getEditorExtensions() {
-    // 미니맵 인스턴스 생성 팩토리
-    const createMinimap = (v) => {
+    const createMinimap = () => {
         const dom = document.createElement('div');
         return { dom };
     };
@@ -702,12 +1383,19 @@ function getEditorExtensions() {
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         languageConf.of([]),
         readOnlyConf.of(EditorState.readOnly.of(false)),
+        // [SEC-F007] 코어 차원 읽기 전용 보호: 프로그래매틱 dispatch/Vim 변조 차단
+        EditorState.transactionFilter.of((tr) => {
+            const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
+            if (activeTab && activeTab.readonly && tr.docChanged) {
+                showStatus(t('msg-readonly-locked'));
+                return [];
+            }
+            return tr;
+        }),
         themeConf.of([]),
         fontConf.of([]),
         wrapConf.of(appData.wordWrap ? EditorView.lineWrapping : []),
-        // [v2.8.0] Vim 모드 확장 (Opt-in: 기본 OFF)
         vimConf.of(appData.vimMode ? vim() : []),
-        // [v3.0.0 패치] Mac Vim Normal 모드 Enter 방어
         EditorView.domEventHandlers({
             keydown(e, view) {
                 if (!appData.vimMode || !getCM) return false;
@@ -721,7 +1409,7 @@ function getEditorExtensions() {
             }
         }),
         EditorState.allowMultipleSelections.of(true),
-        showMinimap.compute(['doc'], (state) => ({
+        showMinimap.compute(['doc'], () => ({
             create: createMinimap,
             displayText: 'blocks',
             showOverlay: 'always',
@@ -731,22 +1419,22 @@ function getEditorExtensions() {
                 window.searchLastQuery = null;
                 window.searchAllMatches = [];
 
-                const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
+                const activeTab = getActiveTab();
                 if (activeTab && activeTab.content !== cm.state.doc.toString()) {
                     activeTab.content = cm.state.doc.toString();
-                    // [v3.0.0 패치] 비동기 렌더링 Debounce (150ms)
-                    // 빠른 타이핑 시 mermaid.render() 레이스 컨디션 방지
                     clearTimeout(window.markdownPreviewTimer);
                     window.markdownPreviewTimer = setTimeout(() => {
                         updateMarkdownPreview();
                     }, 150);
                     updateStats();
-                    const ui = document.querySelector(`.tab[data-id="${activeTab.id}"] .tab-title`);
-                    if (ui) ui.classList.add('modified');
                     activeTab.isModified = true;
-                    showStatus(i18nDict[appData.uiLang]['status-saving'] || '작성중...');
+                    syncDirtyVisual(activeTab.id, true);
+                    showStatus(t('status-saving'));
                     clearTimeout(window.saveTimer);
-                    window.saveTimer = setTimeout(() => { saveToStorage(); }, 2000);
+                    window.saveTimer = setTimeout(() => {
+                        window.saveTimer = null;
+                        saveToStorage();
+                    }, 2000);
                 }
             }
             if (update.selectionSet || update.docChanged) {
@@ -761,16 +1449,18 @@ function getEditorExtensions() {
             scroll: (e, view) => {
                 if (!appData.markdownMode) return;
                 const scrollInfo = view.scrollDOM;
-                const scrollPercentage = scrollInfo.scrollTop / (scrollInfo.scrollHeight - scrollInfo.clientHeight);
-                if (!isNaN(scrollPercentage)) {
-                    preview.scrollTop = scrollPercentage * (preview.scrollHeight - preview.clientHeight);
+                const maxEditorScroll = scrollInfo.scrollHeight - scrollInfo.clientHeight;
+                const maxPreviewScroll = preview.scrollHeight - preview.clientHeight;
+                if (maxEditorScroll > 0 && maxPreviewScroll > 0) {
+                    const scrollPercentage = scrollInfo.scrollTop / maxEditorScroll;
+                    preview.scrollTop = scrollPercentage * maxPreviewScroll;
                 }
             }
         })
     ];
 }
 
-// CodeMirror 6 초기화 - getEditorExtensions() 활용
+// CodeMirror 6 초기화
 function initCodeMirror() {
     cm = new EditorView({
         state: EditorState.create({
@@ -779,35 +1469,21 @@ function initCodeMirror() {
         }),
         parent: document.querySelector('.editor-wrapper')
     });
-    // CM6 에디터로 대체되므로 원본 textarea 숨김
-    editorTextarea.style.display = 'none';
+    editorTextarea.classList.add('editor-fallback-textarea');
 
     // [v3.0.0] Vim 한글 키맵 프록시 (capture 단계 리스너)
-    // CM6 내부(domEventHandlers)는 keyCode 229(IME) 이벤트를 삼키므로
-    // 에디터 DOM에 직접 capture:true로 걸어 CM6보다 먼저 가로챔
-    // 원리: e.code(물리적 키 위치)로 영문 키를 판별, Object.defineProperty로
-    //       이벤트의 key/keyCode를 영문으로 바꿔 CM6/Vim이 자연스럽게 처리
     cm.dom.addEventListener('keydown', (e) => {
-        // [v3.0.0] Vim 한글 키맵 프록시 (capture 단계)
-        // CM6는 keyCode 229(IME) 이벤트를 내부적으로 삼키므로
-        // Vim.handleKey() API로 Vim 엔진에 직접 키를 주입
         if (!appData.vimMode || !Vim || e.keyCode !== 229) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-        // Vim 내부 상태로 모드 감지 (CSS 클래스는 버전마다 다를 수 있음)
         const cmAdapter = getCM ? getCM(cm) : null;
         const vimState = cmAdapter?.state?.vim;
-        if (!vimState) return; // Vim 상태 없음 → 무시
+        if (!vimState) return;
 
-        // insertMode=true → Insert 모드 (한글 그대로 입력해야 함)
-        // visualMode=true → Visual 모드 (명령어 변환 필요)
-        // 둘 다 false → Normal 모드 (명령어 변환 필요)
         const isNormal = !vimState.insertMode && !vimState.visualMode;
         const isVisual = !!vimState.visualMode;
-
         if (!isNormal && !isVisual) return;
 
-        // 물리적 키 위치(e.code) → 영문 Vim 명령어 매핑
         const codeToVim = {
             'KeyQ': 'q', 'KeyW': 'w', 'KeyE': 'e', 'KeyR': 'r', 'KeyT': 't',
             'KeyY': 'y', 'KeyU': 'u', 'KeyI': 'i', 'KeyO': 'o', 'KeyP': 'p',
@@ -846,12 +1522,17 @@ function initCodeMirror() {
         if (mapped) {
             e.preventDefault();
             e.stopImmediatePropagation();
-            // Vim 엔진에 직접 키 주입 — DOM 이벤트 시스템 완전 우회
-            const cmAdapter = getCM ? getCM(cm) : cm;
-            Vim.handleKey(cmAdapter, mapped);
+            const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
+            const readOnlyAllowedKeys = new Set(['h', 'j', 'k', 'l', 'w', 'b', 'e', '0', '$', 'G', 'g', '/', '?', 'n', 'N', ':', 'Escape', ' ']);
+            if (activeTab && activeTab.readonly && !readOnlyAllowedKeys.has(mapped)) {
+                showStatus(t('msg-readonly-locked'));
+                return;
+            }
+            Vim.handleKey(cmAdapter || cm, mapped);
         }
-    }, true); // capture: true — CM6보다 먼저 실행
+    }, true);
 }
+
 function updateStats() {
     const text = cm.state.doc.toString();
     const chars = text.length;
@@ -862,130 +1543,346 @@ function updateStats() {
     wordCountEl.textContent = `${strWord}: ${words}`;
 }
 
-
-
-function setFontSize(size) {
+function applyFontSizeVisual(size) {
     if (size < 10) size = 10;
     if (size > 40) size = 40;
     appData.fontSize = size;
-    document.querySelector('.cm-editor').style.fontSize = `${size}px`;
+    const cmEditorEl = document.querySelector('.cm-editor');
+    if (cmEditorEl) cmEditorEl.style.fontSize = `${size}px`;
     preview.style.fontSize = `${size}px`;
-    // cm.refresh() not needed in CM6;
-    saveToStorage();
-    showStatus(`글꼴 크기: ${size}px`);
+    return size;
 }
 
-function setTheme(themeName) {
-    appData.theme = themeName;
-    document.body.setAttribute('data-theme', themeName);
-    // [v3.0.0] Mermaid 테마 연동 (다크/라이트 자동 전환)
-    if (typeof mermaid !== 'undefined') {
-        const isDark = ['dark', 'monokai', 'solarized-dark'].includes(themeName);
-        mermaid.initialize({
-            startOnLoad: false,
-            // [v3.0.0 패치] securityLevel: 'loose' — classDef 스타일링 허용
-            // 보안은 DOMPurify 2차 살균이 담당 (FORBID_ATTR로 이벤트 핸들러 제거)
-            securityLevel: 'loose',
-            theme: isDark ? 'dark' : 'default',
-            fontFamily: "'Inter', sans-serif",
-            // [v3.0.0] quadrantChart 라벨-선 겹침 방지 (Inter 폰트 메트릭 보상)
-            quadrantChart: {
-                quadrantTextTopPadding: 15,
-                xAxisLabelPadding: 20,
-                yAxisLabelPadding: 20,
-                quadrantPadding: 10,
-                titlePadding: 15
-            }
-        });
-    }
+function setFontSize(size) {
+    const applied = applyFontSizeVisual(size);
     saveToStorage();
+    showStatus(tf('msg-font-size', { size: applied }));
+}
 
-    // [v3.0.0 패치] 테마 전환 시 Mermaid/KaTeX 색상 즉시 동기화
-    // mermaid.initialize()는 설정만 변경하고 기존 SVG는 갱신하지 않으므로 강제 재렌더링 필요
-    if (appData.markdownMode && typeof cm !== 'undefined' && cm) {
+function configureMermaidForTheme(themeName) {
+    if (typeof mermaid === 'undefined') return;
+    const isDark = ['dark', 'monokai', 'solarized-dark'].includes(themeName);
+    mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize'],
+        theme: isDark ? 'dark' : 'default',
+        fontFamily: "'Inter', sans-serif",
+        quadrantChart: {
+            quadrantTextTopPadding: 15,
+            xAxisLabelPadding: 20,
+            yAxisLabelPadding: 20,
+            quadrantPadding: 10,
+            titlePadding: 15
+        }
+    });
+}
+
+function applyThemeVisual(themeName, options = {}) {
+    const { rerenderMarkdown = false } = options;
+    const safeTheme = ALLOWED_THEMES.has(themeName) ? themeName : 'white';
+    appData.theme = safeTheme;
+    document.body.setAttribute('data-theme', safeTheme);
+    configureMermaidForTheme(safeTheme);
+
+    if (rerenderMarkdown && appData.markdownMode && typeof cm !== 'undefined' && cm) {
         updateMarkdownPreview();
     }
 }
 
-// Tab Management
+function setTheme(themeName) {
+    applyThemeVisual(themeName, { rerenderMarkdown: true });
+    saveToStorage();
+}
+
+// Tab Management (DOM-XSS safe: 0 innerHTML interpolation)
+function clearTabDragIndicators() {
+    document.querySelectorAll('.tab.drag-over, .tab.drag-over-left, .tab.drag-over-right')
+        .forEach((el) => el.classList.remove('drag-over', 'drag-over-left', 'drag-over-right'));
+}
+
+function isUntouchedEmptyDefaultTab(tab) {
+    return appData.tabs.length === 1 &&
+        !!tab &&
+        tab.content === '' &&
+        !tab.isModified &&
+        !tab.handle &&
+        !tab.readonly &&
+        isDefaultTabTitle(tab.title);
+}
+
+function updateTabScrollButtons() {
+    if (!tabContainer || !btnTabScrollLeft || !btnTabScrollRight) return;
+    const hasOverflow = tabContainer.scrollWidth > tabContainer.clientWidth + 2;
+    btnTabScrollLeft.classList.toggle('hidden', !hasOverflow);
+    btnTabScrollRight.classList.toggle('hidden', !hasOverflow);
+    if (hasOverflow) {
+        btnTabScrollLeft.disabled = tabContainer.scrollLeft <= 1;
+        btnTabScrollRight.disabled = tabContainer.scrollLeft + tabContainer.clientWidth >= tabContainer.scrollWidth - 1;
+    }
+}
+
+function scrollActiveTabIntoView() {
+    if (!tabContainer || !appData.activeTabId) return;
+    const activeEl = tabContainer.querySelector(`.tab[data-id="${CSS.escape(appData.activeTabId)}"]`);
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+        activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    updateTabScrollButtons();
+}
+
+function saveActiveTabViewState() {
+    const currentTab = getActiveTab();
+    if (!currentTab || !cm) return;
+    currentTab.scrollTop = cm.scrollDOM ? cm.scrollDOM.scrollTop : 0;
+    currentTab.previewScrollTop = preview ? preview.scrollTop : 0;
+    tabEditorStates.set(currentTab.id, {
+        state: cm.state,
+        previewScrollTop: currentTab.previewScrollTop
+    });
+}
+
+function startTabRename(tab, tabEl, titleSpan) {
+    if (tab.readonly) {
+        showStatus(t('msg-readonly-locked'));
+        return;
+    }
+    if (activeRenameCommit) {
+        activeRenameCommit();
+    }
+    const currentName = tab.title || titleSpan.textContent;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'tab-rename-input';
+    input.value = currentName;
+    input.setAttribute('aria-label', t('prompt-rename'));
+
+    titleSpan.hidden = true;
+    tabEl.insertBefore(input, titleSpan);
+    input.focus();
+    const dotIdx = currentName.lastIndexOf('.');
+    if (dotIdx > 0) {
+        input.setSelectionRange(0, dotIdx);
+    } else {
+        input.select();
+    }
+
+    let finished = false;
+    const cleanup = () => {
+        activeRenameCommit = null;
+        if (input.parentNode) input.parentNode.removeChild(input);
+        titleSpan.hidden = false;
+    };
+
+    const commit = async (applyChanges = true) => {
+        if (finished) return;
+        finished = true;
+        const raw = input.value;
+        cleanup();
+        if (!applyChanges) return;
+
+        const cleaned = raw.trim().replace(/[\\/:*?"<>|]/g, '_').slice(0, MAX_TAB_TITLE_LEN);
+        if (!cleaned) return;
+
+        let detached = false;
+        if (tab.handle && cleaned !== tab.handle.name) {
+            tab.handle = null;
+            tab.isModified = true;
+            detached = true;
+        }
+        tab.title = cleaned;
+
+        const detected = detectLanguageNameFromFilename(tab.title);
+        tab.lang = detected.langName;
+        tab.markdownMode = detected.isMarkdown;
+
+        renderTabs();
+        if (tab.id === appData.activeTabId) {
+            await reconfigureEditorLanguage(tab.lang, tab.id);
+            ensureLangOption(tab.lang);
+            syncMarkdownModeUI(tab);
+            updateMarkdownPreview();
+        }
+        saveToStorage();
+        showStatus(detached
+            ? tf('msg-tab-renamed-detached', { name: tab.title })
+            : `${t('msg-tab-renamed')}: ${tab.title}`);
+    };
+
+    activeRenameCommit = () => commit(true);
+
+    input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            commit(true);
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            commit(false);
+        }
+    });
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('dblclick', (e) => e.stopPropagation());
+    input.addEventListener('blur', () => commit(true));
+}
+
 function renderTabs() {
-    tabContainer.innerHTML = '';
+    tabContainer.textContent = '';
+    tabContainer.setAttribute('role', 'tablist');
+    const closeLabelPrefix = t('label-close-tab', 'Close tab');
 
     appData.tabs.forEach((tab, index) => {
+        const isActive = tab.id === appData.activeTabId;
         const tabEl = document.createElement('div');
-        tabEl.className = 'tab' + (tab.id === appData.activeTabId ? ' active' : '');
+        tabEl.className = 'tab' + (isActive ? ' active' : '') + (tab.isModified ? ' modified' : '');
         tabEl.dataset.id = tab.id;
+        tabEl.setAttribute('role', 'tab');
+        tabEl.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        tabEl.setAttribute('tabindex', isActive ? '0' : '-1');
 
-        let displayTitle = tab.title || (newTabTitles[appData.uiLang] || 'Untitled') + ' ' + (index + 1);
+        const displayTitle = tab.title || getDefaultTabTitle(index + 1);
 
-        // [3차 감사 1] DOM-XSS 방지: innerHTML에 displayTitle을 직접 보간하지 않음
-        // 악의적 파일명(예: <img onerror=alert(1)>.txt)이나 백업 JSON 변조를 통한
-        // 스크립트 주입을 원천 차단. textContent로 안전하게 텍스트만 삽입
-        tabEl.innerHTML = `
-            <span class="tab-title ${tab.readonly ? 'readonly' : ''} ${tab.isModified ? 'modified' : ''}"></span>
-            <button class="tab-close" data-id="${tab.id}"><i class="ph ph-x"></i></button>
-        `;
-        tabEl.querySelector('.tab-title').textContent = displayTitle;
-        tabEl.querySelector('.tab-title').setAttribute('title', displayTitle);
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'tab-title';
+        if (tab.readonly) titleSpan.classList.add('readonly');
+        if (tab.isModified) titleSpan.classList.add('modified');
+        titleSpan.textContent = displayTitle;
+        titleSpan.setAttribute('title', displayTitle);
 
-        // 탭 클릭 → 탭 전환
+        const dirtyIndicator = document.createElement('span');
+        dirtyIndicator.className = 'tab-dirty-indicator';
+        dirtyIndicator.setAttribute('aria-hidden', 'true');
+        dirtyIndicator.textContent = '*';
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'tab-close';
+        closeBtn.dataset.id = tab.id;
+        closeBtn.setAttribute('aria-label', `${closeLabelPrefix}: ${displayTitle}`);
+        const closeIcon = document.createElement('i');
+        closeIcon.className = 'ph ph-x';
+        closeIcon.setAttribute('aria-hidden', 'true');
+        closeBtn.appendChild(closeIcon);
+
+        tabEl.appendChild(titleSpan);
+        tabEl.appendChild(dirtyIndicator);
+        tabEl.appendChild(closeBtn);
+
+        // 탭 클릭 → 탭 전환 (TAB-F010)
         tabEl.addEventListener('click', (e) => {
-            if (e.target.closest('.tab-close')) return;
+            if (e.target.closest('.tab-close, .tab-rename-input')) return;
             switchTab(tab.id);
         });
 
-        // 더블클릭 → 탭 이름 변경 + 구문 색상 자동 감지
-        tabEl.addEventListener('dblclick', (e) => {
-            e.preventDefault();
-            const currentName = tab.title || displayTitle;
-            const newName = prompt(t('prompt-rename'), currentName);
-            if (newName && newName.trim() !== '') {
-                tab.title = newName.trim();
-                renderTabs();
-                if (tab.id === appData.activeTabId) {
-                    autoDetectSyntax(tab.title);
-                }
-                saveToStorage();
-                showStatus(`${t('msg-tab-renamed')}: ${tab.title}`);
+        // 미들 클릭 → 탭 닫기 (TAB-F013)
+        tabEl.addEventListener('mousedown', (e) => {
+            if (e.button === 1) e.preventDefault();
+        });
+        tabEl.addEventListener('auxclick', (e) => {
+            if (e.button === 1) {
+                e.preventDefault();
+                e.stopPropagation();
+                requestCloseTab(tab.id);
             }
         });
 
-        // [v2.6.0] 탭 드래그&드롭 순서 변경
-        // HTML5 Drag API로 외부 라이브러리 없이 네이티브 구현
+        // WAI-ARIA 키보드 내비게이션 (TAB-F014)
+        tabEl.addEventListener('keydown', (e) => {
+            if (e.target.closest('.tab-rename-input')) return;
+            const tabEls = Array.from(tabContainer.querySelectorAll('.tab'));
+            const currentPos = tabEls.indexOf(tabEl);
+            if (currentPos === -1) return;
+            if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                tabEls[(currentPos + 1) % tabEls.length].focus();
+            } else if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                tabEls[(currentPos - 1 + tabEls.length) % tabEls.length].focus();
+            } else if (e.key === 'Home') {
+                e.preventDefault();
+                tabEls[0].focus();
+            } else if (e.key === 'End') {
+                e.preventDefault();
+                tabEls[tabEls.length - 1].focus();
+            } else if (e.key === 'Enter' || e.key === ' ') {
+                if (e.target === tabEl) {
+                    e.preventDefault();
+                    switchTab(tab.id);
+                }
+            }
+        });
+
+        // 더블클릭 → 인라인 탭 이름 변경 + 구문 자동 감지 (TAB-F011)
+        tabEl.addEventListener('dblclick', (e) => {
+            if (e.target.closest('.tab-close, .tab-rename-input')) return;
+            e.preventDefault();
+            startTabRename(tab, tabEl, titleSpan);
+        });
+
+        // 탭 드래그&드롭 순서 변경 (TAB-F001 / TAB-F002 / DR-11)
         tabEl.setAttribute('draggable', 'true');
         tabEl.addEventListener('dragstart', (e) => {
-            e.dataTransfer.setData('text/plain', tab.id);
+            draggingTabId = tab.id;
+            if (e.dataTransfer) {
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', tab.id);
+            }
             tabEl.classList.add('dragging');
         });
         tabEl.addEventListener('dragend', () => {
+            draggingTabId = null;
             tabEl.classList.remove('dragging');
-            // 모든 탭의 드래그오버 표시 제거
-            document.querySelectorAll('.tab.drag-over').forEach(el => el.classList.remove('drag-over'));
+            clearTabDragIndicators();
         });
         tabEl.addEventListener('dragover', (e) => {
+            const types = e.dataTransfer && e.dataTransfer.types ? Array.from(e.dataTransfer.types) : [];
+            if (draggingTabId === null && types.includes('Files')) return;
             e.preventDefault();
-            tabEl.classList.add('drag-over');
+            const draggedId = draggingTabId;
+            if (draggedId === tab.id) {
+                clearTabDragIndicators();
+                return;
+            }
+            const rect = tabEl.getBoundingClientRect();
+            const fromIdx = draggedId ? appData.tabs.findIndex((item) => item.id === draggedId) : -1;
+            const toIdx = appData.tabs.findIndex((item) => item.id === tab.id);
+            const useSyntheticFallback = e.clientX === 0 && e.clientY === 0 && fromIdx !== -1 && toIdx !== -1;
+            const placeAfter = useSyntheticFallback ? (fromIdx < toIdx) : (rect.width > 0 ? e.clientX >= rect.left + rect.width / 2 : fromIdx < toIdx);
+            clearTabDragIndicators();
+            tabEl.classList.add(placeAfter ? 'drag-over-right' : 'drag-over-left');
         });
-        tabEl.addEventListener('dragleave', () => {
-            tabEl.classList.remove('drag-over');
+        tabEl.addEventListener('dragleave', (e) => {
+            if (e.relatedTarget && tabEl.contains(e.relatedTarget)) return;
+            tabEl.classList.remove('drag-over', 'drag-over-left', 'drag-over-right');
         });
         tabEl.addEventListener('drop', (e) => {
+            const types = e.dataTransfer && e.dataTransfer.types ? Array.from(e.dataTransfer.types) : [];
+            if (draggingTabId === null && types.includes('Files')) return;
             e.preventDefault();
-            tabEl.classList.remove('drag-over');
-            const draggedId = e.dataTransfer.getData('text/plain');
-            if (draggedId === tab.id) return; // 자기 자신에게 드롭 무시
-            const fromIdx = appData.tabs.findIndex(t => t.id === draggedId);
-            const toIdx = appData.tabs.findIndex(t => t.id === tab.id);
+            e.stopPropagation();
+            clearTabDragIndicators();
+            const draggedId = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || draggingTabId;
+            draggingTabId = null;
+            if (!draggedId || draggedId === tab.id) return;
+            const fromIdx = appData.tabs.findIndex((item) => item.id === draggedId);
+            const toIdx = appData.tabs.findIndex((item) => item.id === tab.id);
             if (fromIdx === -1 || toIdx === -1) return;
-            // 배열에서 이동: splice로 제거 후 새 위치에 삽입
+
+            const rect = tabEl.getBoundingClientRect();
+            const useSyntheticFallback = e.clientX === 0 && e.clientY === 0;
+            const placeAfter = useSyntheticFallback ? (fromIdx < toIdx) : (rect.width > 0 ? e.clientX >= rect.left + rect.width / 2 : fromIdx < toIdx);
+            let insertIdx = fromIdx < toIdx ? (placeAfter ? toIdx : toIdx - 1) : (placeAfter ? toIdx + 1 : toIdx);
+            insertIdx = Math.max(0, Math.min(appData.tabs.length - 1, insertIdx));
+            if (insertIdx === fromIdx) return;
+
             const [moved] = appData.tabs.splice(fromIdx, 1);
-            appData.tabs.splice(toIdx, 0, moved);
+            appData.tabs.splice(insertIdx, 0, moved);
             renderTabs();
             saveToStorage();
             showStatus(t('msg-tab-reordered'));
         });
 
-        tabEl.querySelector('.tab-close').addEventListener('click', (e) => {
+        closeBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             requestCloseTab(tab.id);
         });
@@ -993,35 +1890,67 @@ function renderTabs() {
         tabContainer.appendChild(tabEl);
     });
 
-    // Undo btn visibilty mostly logic
+    requestAnimationFrame(() => updateTabScrollButtons());
 }
 
-// [v2.6.0] 탭 전환 시 현재 탭의 스크롤 위치를 저장하고 새 탭의 위치를 복원
 function switchTab(id) {
-    // 현재 탭의 스크롤 위치 저장
-    const currentTab = appData.tabs.find(t => t.id === appData.activeTabId);
-    if (currentTab && cm) {
-        currentTab.scrollTop = cm.scrollDOM.scrollTop;
+    if (id === appData.activeTabId) {
+        scrollActiveTabIntoView();
+        return;
     }
+    if (!appData.tabs.some((tab) => tab.id === id)) return;
+
+    saveActiveTabViewState();
     appData.activeTabId = id;
-    renderTabs();
+
+    const renderedTabs = Array.from(tabContainer.querySelectorAll('.tab'));
+    if (renderedTabs.length === appData.tabs.length) {
+        renderedTabs.forEach((el) => {
+            const active = el.dataset.id === id;
+            el.classList.toggle('active', active);
+            el.setAttribute('aria-selected', active ? 'true' : 'false');
+            el.setAttribute('tabindex', active ? '0' : '-1');
+        });
+    } else {
+        renderTabs();
+    }
+
+    scrollActiveTabIntoView();
     loadActiveTabContent();
     saveToStorage();
 }
 
 let pendingCloseTabId = null;
 
+function openConfirmModal(tabId) {
+    pendingCloseTabId = tabId;
+    lastFocusedBeforeConfirm = document.activeElement;
+    if (confirmBackdrop) confirmBackdrop.classList.remove('hidden');
+    if (confirmModal) confirmModal.classList.remove('hidden');
+    const saveBtn = document.getElementById('btn-confirm-save');
+    if (saveBtn) saveBtn.focus();
+}
+
+function closeConfirmModal(restoreFocus = true) {
+    if (confirmBackdrop) confirmBackdrop.classList.add('hidden');
+    if (confirmModal) confirmModal.classList.add('hidden');
+    if (restoreFocus && lastFocusedBeforeConfirm && typeof lastFocusedBeforeConfirm.focus === 'function') {
+        lastFocusedBeforeConfirm.focus();
+    }
+    lastFocusedBeforeConfirm = null;
+}
+
 function requestCloseTab(id) {
-    // [4차 감사 3] 확인 모달 논블로킹 레이스 컨디션 방지
-    // 모달이 이미 떠 있을 때 다른 탭 닫기 요청이 들어오면 pendingCloseTabId가 덮어씌워지는 문제 방지
-    if (!document.getElementById('confirm-modal').classList.contains('hidden')) return;
+    if ((confirmBackdrop && !confirmBackdrop.classList.contains('hidden')) ||
+        (confirmModal && !confirmModal.classList.contains('hidden'))) {
+        return;
+    }
 
     const tab = appData.tabs.find(t => t.id === id);
     if (!tab) return;
 
     if (tab.isModified) {
-        pendingCloseTabId = id;
-        document.getElementById('confirm-modal').classList.remove('hidden');
+        openConfirmModal(id);
     } else {
         closeTab(id);
     }
@@ -1031,11 +1960,31 @@ function closeTab(id) {
     const tabToClose = appData.tabs.find(t => t.id === id);
     if (!tabToClose) return;
 
-    closedTabs.push({ ...tabToClose }); // Save to short-term history array
-    if (closedTabs.length > 20) closedTabs.shift(); // Max 20 history
+    if (tabToClose.id === appData.activeTabId) {
+        saveActiveTabViewState();
+    }
+
+    const skipUndoHistory = isUntouchedEmptyDefaultTab(tabToClose);
+    if (!skipUndoHistory) {
+        closedTabs.push({ ...tabToClose });
+        if (closedTabs.length > 20) closedTabs.shift();
+    }
+    tabEditorStates.delete(id);
+    forcedPreviewTabIds.delete(id);
 
     if (appData.tabs.length === 1) {
-        appData.tabs = [{ id: 'tab_' + Date.now(), title: '무제 1', content: '', lang: 'text/plain', readonly: false, handle: null }];
+        appData.tabs = [{
+            id: createTabId(),
+            title: getDefaultTabTitle(1),
+            content: '',
+            lang: 'Plain Text',
+            markdownMode: false,
+            readonly: false,
+            isModified: false,
+            handle: null,
+            scrollTop: 0,
+            previewScrollTop: 0
+        }];
         appData.activeTabId = appData.tabs[0].id;
     } else {
         const index = appData.tabs.findIndex(t => t.id === id);
@@ -1044,326 +1993,713 @@ function closeTab(id) {
             appData.activeTabId = appData.tabs[Math.max(0, index - 1)].id;
         }
     }
+    syncUndoTabState();
     renderTabs();
     loadActiveTabContent();
     saveToStorage();
     showStatus(t('msg-tab-closed'));
 }
 
-// [5차 감사 4] 새 탭 제목 i18n 연동
-// 외국어 사용자가 새 탭을 열 때 한국어 '새 문서'로 고정되는 문제 해결
-const newTabTitles = { 'ko': '새 문서', 'en': 'Untitled', 'ja': '新規', 'zh-TW': '新檔案', 'zh-CN': '新文件' };
-
-function addTab(title = null, content = '', lang = 'text/plain', handle = null) {
-    const defaultTitle = title || (newTabTitles[appData.uiLang] || 'Untitled');
+function addTab(title = null, content = '', lang = 'Plain Text', handle = null) {
+    saveActiveTabViewState();
+    const defaultTitle = title || getDefaultTabTitle(appData.tabs.length + 1);
+    const detected = title ? detectLanguageNameFromFilename(title) : null;
+    const safeLang = detected && detected.langName !== 'Plain Text'
+        ? detected.langName
+        : (!lang || lang === 'text/plain' ? 'Plain Text' : lang);
+    const isMd = safeLang === 'Markdown' || !!(detected && detected.isMarkdown);
     const newTab = {
-        id: 'tab_' + Date.now(),
+        id: createTabId(),
         title: defaultTitle,
         content: content,
-        lang: lang,
+        lang: safeLang,
+        markdownMode: isMd,
         readonly: false,
         isModified: false,
-        handle: handle
+        handle: handle,
+        scrollTop: 0,
+        previewScrollTop: 0
     };
     appData.tabs.push(newTab);
     appData.activeTabId = newTab.id;
     renderTabs();
+    scrollActiveTabIntoView();
     loadActiveTabContent();
     saveToStorage();
-    if (title && title !== defaultTitle) {
-        autoDetectSyntax(title);
+    if (cm) cm.focus();
+    return newTab.id;
+}
+
+async function addTabsBatch(fileEntries, options = {}) {
+    const { focusEditor = true } = options;
+    if (!Array.isArray(fileEntries) || fileEntries.length === 0) return [];
+
+    saveActiveTabViewState();
+    const touchedIds = [];
+
+    for (const entry of fileEntries) {
+        if (!entry || typeof entry.name !== 'string') continue;
+
+        let duplicateTab = null;
+        if (entry.handle && typeof entry.handle.isSameEntry === 'function') {
+            for (const existing of appData.tabs) {
+                if (existing.handle && typeof existing.handle.isSameEntry === 'function') {
+                    try {
+                        if (await existing.handle.isSameEntry(entry.handle)) {
+                            duplicateTab = existing;
+                            break;
+                        }
+                    } catch (ignored) { }
+                }
+            }
+        }
+        if (duplicateTab) {
+            appData.activeTabId = duplicateTab.id;
+            touchedIds.push(duplicateTab.id);
+            continue;
+        }
+
+        const detected = detectLanguageNameFromFilename(entry.name);
+        const safeLang = entry.lang && entry.lang !== 'text/plain' && entry.lang !== 'Plain Text'
+            ? entry.lang
+            : detected.langName;
+        const isMd = safeLang === 'Markdown' || detected.isMarkdown;
+
+        if (isUntouchedEmptyDefaultTab(appData.tabs[0])) {
+            const target = appData.tabs[0];
+            tabEditorStates.delete(target.id);
+            forcedPreviewTabIds.delete(target.id);
+            target.title = entry.name.slice(0, MAX_TAB_TITLE_LEN);
+            target.content = typeof entry.content === 'string' ? entry.content : '';
+            target.lang = safeLang;
+            target.markdownMode = isMd;
+            target.readonly = false;
+            target.isModified = false;
+            target.handle = entry.handle || null;
+            target.scrollTop = 0;
+            target.previewScrollTop = 0;
+            appData.activeTabId = target.id;
+            touchedIds.push(target.id);
+        } else {
+            const newTab = {
+                id: createTabId(),
+                title: entry.name.slice(0, MAX_TAB_TITLE_LEN),
+                content: typeof entry.content === 'string' ? entry.content : '',
+                lang: safeLang,
+                markdownMode: isMd,
+                readonly: false,
+                isModified: false,
+                handle: entry.handle || null,
+                scrollTop: 0,
+                previewScrollTop: 0
+            };
+            appData.tabs.push(newTab);
+            appData.activeTabId = newTab.id;
+            touchedIds.push(newTab.id);
+        }
     }
-    cm.focus();
-    return newTab.id; // [7차 감사 2] 다중 파일 드롭 레이스 컨디션 방지용
+
+    if (touchedIds.length > 0) {
+        renderTabs();
+        scrollActiveTabIntoView();
+        loadActiveTabContent();
+        saveToStorage();
+        if (focusEditor && cm) cm.focus();
+    }
+    return touchedIds;
 }
 
 function undoCloseTab() {
     if (closedTabs.length > 0) {
+        saveActiveTabViewState();
         const tabToRestore = closedTabs.pop();
+        if (typeof tabToRestore.markdownMode !== 'boolean') {
+            tabToRestore.markdownMode = tabToRestore.lang === 'Markdown';
+        }
+        tabEditorStates.delete(tabToRestore.id);
         appData.tabs.push(tabToRestore);
         appData.activeTabId = tabToRestore.id;
+        syncUndoTabState();
         renderTabs();
+        scrollActiveTabIntoView();
         loadActiveTabContent();
         saveToStorage();
         showStatus(t('msg-tab-restored'));
     } else {
+        syncUndoTabState();
         showStatus(t('msg-no-tab-restore'));
     }
 }
 
-// [5차 감사 1] loadActiveTabContent: cm.setState()로 EditorState 완전 재생성
-// dispatch로 텍스트만 교체하면 history 스택이 공유되어 탭간 Undo/Redo 혼선 발생
-// setState()로 새 EditorState를 만들면 history()가 초기화되어 역사 출혈 방지
 function loadActiveTabContent() {
-    // [5차 감사 2] 탭 전환 시 검색 캐시 초기화
-    // 이전 탭의 절대 좌표로 짧은 문서의 셀렉션을 이동하면 RangeError 발생
     window.searchLastQuery = null;
     window.searchAllMatches = [];
+    const searchStatusEl = document.getElementById('search-status');
+    if (searchStatusEl) searchStatusEl.textContent = '';
 
-    const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
-    if (activeTab) {
-        // cm.setState()로 완전히 새로운 State 생성 (History 스택 초기화)
-        cm.setState(EditorState.create({
-            doc: activeTab.content || '',
-            extensions: getEditorExtensions()
-        }));
-
-        const lName = activeTab.lang || 'text/plain';
-        const lgDesc = languages.find(l => l.name === lName || l.name.toLowerCase() === lName.toLowerCase() || (l.alias && l.alias.includes(lName.toLowerCase())));
-        if (lgDesc) {
-            lgDesc.load().then(ls => cm.dispatch({ effects: languageConf.reconfigure(ls) }));
+    const activeTab = getActiveTab();
+    if (activeTab && cm) {
+        const expectedContent = activeTab.content || '';
+        const cached = tabEditorStates.get(activeTab.id);
+        if (cached && cached.state && cached.state.doc.toString() === expectedContent) {
+            cm.setState(cached.state);
         } else {
-            cm.dispatch({ effects: languageConf.reconfigure([]) });
+            const freshState = EditorState.create({
+                doc: expectedContent,
+                extensions: getEditorExtensions()
+            });
+            tabEditorStates.set(activeTab.id, {
+                state: freshState,
+                previewScrollTop: Number.isFinite(activeTab.previewScrollTop) ? activeTab.previewScrollTop : 0
+            });
+            cm.setState(freshState);
         }
+
+        const rawLang = activeTab.lang || 'Plain Text';
+        const lName = rawLang === 'text/plain' ? 'Plain Text' : rawLang;
+        activeTab.lang = lName;
+        if (typeof activeTab.markdownMode !== 'boolean') {
+            activeTab.markdownMode = lName === 'Markdown';
+        }
+
+        reconfigureEditorLanguage(lName, activeTab.id);
         cm.dispatch({ effects: readOnlyConf.reconfigure(EditorState.readOnly.of(!!activeTab.readonly)) });
-        langSelect.value = activeTab.lang || 'text/plain';
-        if (activeTab.readonly) btnReadonly.classList.add('active');
-        else btnReadonly.classList.remove('active');
+        cm.dispatch({ effects: wrapConf.reconfigure(appData.wordWrap ? EditorView.lineWrapping : []) });
+        cm.dispatch({ effects: vimConf.reconfigure(appData.vimMode && vim ? vim() : []) });
 
-        // 현재 테마와 폰트 설정 재적용 (setState로 초기화되었으므로)
-        setTheme(appData.theme);
-        setFontSize(appData.fontSize);
+        ensureLangOption(lName);
+
+        if (btnReadonly) {
+            btnReadonly.classList.toggle('active', !!activeTab.readonly);
+        }
+
+        applyThemeVisual(appData.theme, { rerenderMarkdown: false });
+        applyFontSizeVisual(appData.fontSize);
+        syncMarkdownModeUI(activeTab);
     }
+
+    syncUndoTabState();
     updateMarkdownPreview();
-    updateStats();
+    if (cm) updateStats();
 
-    // Clear modification indicator
-    const currentTabUI = document.querySelector(`.tab[data-id="${appData.activeTabId}"] .tab-title`);
-    if (currentTabUI) currentTabUI.classList.remove('modified');
+    if (cm) {
+        const head = cm.state.selection.main.head;
+        const line = cm.state.doc.lineAt(head);
+        const strLine = i18nDict[appData.uiLang]['stats-line'] || 'Ln';
+        const strCol = i18nDict[appData.uiLang]['stats-col'] || 'Col';
+        cursorPosEl.textContent = `${strLine}: ${line.number} | ${strCol}: ${head - line.from + 1}`;
+    }
 
-    // [v2.6.0] 저장된 스크롤 위치 복원
-    // setState() 후 DOM 렌더링이 완료된 후 스크롤 이동
-    if (activeTab && activeTab.scrollTop) {
+    syncDirtyVisual(appData.activeTabId, !!(activeTab && activeTab.isModified));
+
+    if (activeTab && cm) {
         requestAnimationFrame(() => {
-            cm.scrollDOM.scrollTop = activeTab.scrollTop;
+            if (cm && cm.scrollDOM) {
+                cm.scrollDOM.scrollTop = activeTab.scrollTop || 0;
+            }
+            if (preview && Number.isFinite(activeTab.previewScrollTop)) {
+                preview.scrollTop = activeTab.previewScrollTop;
+            }
         });
     }
 }
 
-function updateActiveTabContent() {
-    const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
-    if (activeTab) {
-        activeTab.content = cm.state.doc.toString();
-        saveToStorage();
-        updateMarkdownPreview();
-        renderTabs(); // updates titles
-    }
+function sanitizeMermaidDirectives(code) {
+    return String(code || '').replace(/%%\{[\s\S]*?\}%%/g, (directive) => {
+        if (/\b(securityLevel|secure)\b/i.test(directive)) {
+            return '';
+        }
+        return directive;
+    });
 }
 
-// [v3.0.0 패치] 렌더링 버전 토큰 (레이스 컨디션 방지)
-// 비동기 렌더링 완료 시점에 현재 토큰과 일치해야만 DOM 업데이트 허용
-let renderToken = 0;
+function preprocessMermaidCJK(code) {
+    const cjkPattern = /[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/;
+    const processedCode = String(code || '');
+    if (!cjkPattern.test(processedCode)) return processedCode;
 
-// [5차 감사 3] 마크다운 프리뷰 갱신 함수
-// DOMPurify 훅은 initApp()에서 1회만 등록 (메모리 누수 방지)
-async function updateMarkdownPreview() {
-    // 렌더링 버전 증가 — 이전에 시작된 비동기 렌더링을 무효화
-    const currentToken = ++renderToken;
-    const tocEl = document.getElementById('md-toc');
-    if (appData.markdownMode) {
-        const docText = cm.state.doc.toString() || '';
-        // 대용량 문서(100KB 초과) 프리뷰 보호
-        if (docText.length > 100000) {
-            preview.textContent = '⚠️ 문서가 너무 큽니다 (100KB 초과). 마크다운 프리뷰가 비활성화되었습니다.';
-            if (tocEl) tocEl.classList.add('hidden');
-            return;
-        }
-        // [v3.0.0] Mermaid + KaTeX 통합 렌더링 파이프라인 (다중 패스 보호)
-        // 보안 전략: 이중 살균 (Double Sanitize) 패턴
-        // 0단계: 코드블록/인라인코드를 보호 (KaTeX 정규식 침범 방지)
-        // 1단계: KaTeX 블록 수식($$...$$)을 placeholder로 분리 보관
-        // 2단계: 코드블록 복원 (marked/Mermaid가 정상 파싱하도록)
-        // 3단계: Mermaid 코드블록을 placeholder로 분리 보관
-        // 4단계: DOMPurify 1차 살균 (일반 마크다운)
-        // 5단계: placeholder에 Mermaid 원본 복원 → mermaid.render()
-        // 6단계: 생성된 SVG를 DOMPurify 2차 살균
-        // 7단계: KaTeX 블록 수식 복원 (katex.renderToString)
-        // 8단계: KaTeX 인라인 수식 렌더링 (renderMathInElement)
+    const firstLine = processedCode.split('\n').find((l) => {
+        const tLine = l.trim();
+        return tLine && !tLine.startsWith('%%');
+    })?.trim() || '';
+    const isXYChart = firstLine.startsWith('xychart');
 
-        // [0단계] 코드블록 선행 보호 - KaTeX $$ 정규식이 코드 내 $$를 수식으로 오인하는 것 방지
-        // 예: ```bash 내부의 echo $$ 가 수식으로 잘못 추출되는 버그 차단
-        const codeBlockPhs = [];
-        let codeProtected = docText.replace(/^[ ]{0,3}```[\s\S]*?^[ ]{0,3}```/gm, (match) => {
-            const id = `cb-ph-${codeBlockPhs.length}`;
-            codeBlockPhs.push({ id, content: match });
-            return `<!--${id}-->`;
-        });
-        // 인라인 코드도 보호 (`$x$` 같은 코드 내 달러 기호 침범 방지)
-        const inlineCodePhs = [];
-        codeProtected = codeProtected.replace(/`[^`]+`/g, (match) => {
-            const id = `ic-ph-${inlineCodePhs.length}`;
-            inlineCodePhs.push({ id, content: match });
-            return `<!--${id}-->`;
-        });
-
-        // [1단계] KaTeX 블록 수식($$...$$) placeholder 보호
-        // marked.parse()가 여러 줄 $$...$$ 블록을 <p> 태그로 분리하여
-        // renderMathInElement이 쌍을 인식하지 못하는 문제 방지
-        const katexBlocks = [];
-        const katexExtracted = codeProtected.replace(/\$\$([\s\S]*?)\$\$/gm, (match, formula) => {
-            const id = `katex-ph-${Math.random().toString(36).substring(2, 11)}-${katexBlocks.length}`;
-            katexBlocks.push({ id, formula: formula.trim() });
-            return `<div id="${id}" class="katex-placeholder"></div>`;
-        });
-
-        // [2단계] 코드블록/인라인코드 복원 (Mermaid 추출 + marked가 정상 파싱하도록)
-        let katexProtected = katexExtracted;
-        for (const ph of inlineCodePhs) {
-            katexProtected = katexProtected.replace(`<!--${ph.id}-->`, ph.content);
-        }
-        for (const ph of codeBlockPhs) {
-            katexProtected = katexProtected.replace(`<!--${ph.id}-->`, ph.content);
+    return processedCode.split('\n').map(line => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('%%')) {
+            return line;
         }
 
-        const mermaidBlocks = [];
-        // Mermaid 코드블록을 placeholder로 교체 (DOMPurify가 삭제하지 않도록 보호)
-        // [v3.0.0 패치] CommonMark 스펙0~3 스페이스 들여쓰기 허용 + DOM Clobbering 방지 난수 ID
-        const processedText = katexProtected.replace(/^[ ]{0,3}```mermaid\s*\n([\s\S]*?)^[ ]{0,3}```/gm, (match, code, offset) => {
-            const id = `mermaid-ph-${Math.random().toString(36).substring(2, 11)}-${mermaidBlocks.length}`;
-            mermaidBlocks.push({ id, code: code.trim() });
-            return `<div id="${id}" class="mermaid-placeholder"></div>`;
-        });
+        if (/^title\s+[^"]/.test(trimmed) && cjkPattern.test(trimmed) && isXYChart) {
+            return line.replace(/^(\s*title\s+)(.+)$/, '$1"$2"');
+        }
 
-        // marked 파싱 → DOMPurify 1차 살균 (Mermaid/KaTeX 원본은 이미 placeholder로 보호됨)
-        const parsedHtml = marked.parse(processedText);
-        preview.innerHTML = DOMPurify.sanitize(parsedHtml, {
-            ADD_TAGS: ['div'],
-            ADD_ATTR: ['id', 'class']
-        });
-
-        // Mermaid 렌더링 (placeholder 위치에 다이어그램 삽입)
-        if (mermaidBlocks.length > 0 && typeof mermaid !== 'undefined') {
-            for (const block of mermaidBlocks) {
-                const placeholder = preview.querySelector(`#${block.id}`);
-                if (placeholder) {
-                    try {
-                        // [v3.0.0 패치] Mermaid CJK 전처리기
-                        // 차트 타입별 분기: quadrantChart와 xychart-beta의 따옴표 규칙이 다름
-                        const cjkPattern = /[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/;
-                        let processedCode = block.code;
-                        if (cjkPattern.test(processedCode)) {
-                            // 차트 타입 감지 (첫 번째 비공백 줄)
-                            const firstLine = processedCode.split('\n').find(l => l.trim())?.trim() || '';
-                            const isXYChart = firstLine.startsWith('xychart');
-
-                            processedCode = processedCode.split('\n').map(line => {
-                                const trimmed = line.trim();
-
-                                // title 처리: xychart-beta만 따옴표 필요 (quadrantChart는 리터럴 표시됨)
-                                if (/^title\s+[^"]/.test(trimmed) && cjkPattern.test(trimmed) && isXYChart) {
-                                    return line.replace(/^(\s*title\s+)(.+)$/, '$1"$2"');
-                                }
-
-                                // x-axis/y-axis "A" --> "B" 형태 (quadrantChart 축 범위)
-                                if (/^[xy]-axis\s+[^"\[]/.test(trimmed) && cjkPattern.test(trimmed)) {
-                                    if (trimmed.includes('-->')) {
-                                        return line.replace(/^(\s*[xy]-axis\s+)([^"]+?)\s*-->\s*([^"]+)$/, '$1"$2" --> "$3"');
-                                    }
-                                }
-
-                                // quadrant-1~4 라벨 (quadrantChart 전용)
-                                if (/^quadrant-[1-4]\s+[^"]/.test(trimmed) && cjkPattern.test(trimmed)) {
-                                    return line.replace(/^(\s*quadrant-[1-4]\s+)(.+)$/, '$1"$2"');
-                                }
-
-                                // xychart x-axis [1월, 2월] → ["1월", "2월"] (배열 내 CJK 항목 따옴표)
-                                if (isXYChart && /^\s*x-axis\s+\[/.test(trimmed) && cjkPattern.test(trimmed)) {
-                                    return line.replace(/\[([^\]]+)\]/, (m, inner) => {
-                                        const items = inner.split(',').map(s => {
-                                            const v = s.trim();
-                                            return (v.startsWith('"') || !cjkPattern.test(v)) ? v : `"${v}"`;
-                                        });
-                                        return `[${items.join(', ')}]`;
-                                    });
-                                }
-
-                                return line;
-                            }).join('\n');
-                        }
-                        // Mermaid에게 SVG 렌더링 요청
-                        const { svg } = await mermaid.render(`mermaid-svg-${block.id}`, processedCode);
-                        // [v3.0.0 패치] 렌더 토큰 검증: await 사이에 새 렌더링이 시작되었으면 중단
-                        if (currentToken !== renderToken) return;
-                        // 2차 살균: Mermaid가 생성한 SVG에서 악성 스크립트 제거
-                        placeholder.innerHTML = DOMPurify.sanitize(svg, {
-                            USE_PROFILES: { svg: true, svgFilters: true },
-                            ADD_TAGS: ['foreignObject'],
-                            FORBID_ATTR: ['onclick', 'onload', 'onerror', 'onmouseover']
-                        });
-                        placeholder.classList.add('mermaid-rendered');
-                    } catch (err) {
-                        // 잘못된 Mermaid 구문 시 에러 메시지 표시
-                        placeholder.innerHTML = `<div class="mermaid-error">⚠️ Mermaid 구문 오류: ${DOMPurify.sanitize(err.message)}</div>`;
-                    }
-                }
+        if (/^[xy]-axis\s+[^"\[]/.test(trimmed) && cjkPattern.test(trimmed)) {
+            if (trimmed.includes('-->')) {
+                return line.replace(/^(\s*[xy]-axis\s+)([^"]+?)\s*-->\s*([^"]+)$/, '$1"$2" --> "$3"');
             }
         }
 
-        // [v3.0.0 패치] 렌더 토큰 검증: Mermaid 렌더링 완료 후 새 렌더링이 시작되었으면 중단
-        if (currentToken !== renderToken) return;
-
-        // [v3.0.0 패치] KaTeX 블록 수식 복원 (katex.renderToString 직접 렌더링)
-        // marked.parse()에 의한 <p> 분리를 우회하여 여러 줄 블록 수식 정상 렌더링
-        if (katexBlocks.length > 0 && typeof katex !== 'undefined') {
-            for (const block of katexBlocks) {
-                const placeholder = preview.querySelector(`#${block.id}`);
-                if (placeholder) {
-                    try {
-                        // displayMode: true → 중앙 정렬 블록 수식
-                        placeholder.outerHTML = katex.renderToString(block.formula, {
-                            displayMode: true,
-                            throwOnError: false
-                        });
-                    } catch (e) {
-                        placeholder.outerHTML = `<div class="katex-error">⚠️ KaTeX 오류: ${DOMPurify.sanitize(e.message)}</div>`;
-                    }
-                }
-            }
+        if (/^quadrant-[1-4]\s+[^"]/.test(trimmed) && cjkPattern.test(trimmed)) {
+            return line.replace(/^(\s*quadrant-[1-4]\s+)(.+)$/, '$1"$2"');
         }
 
-        // KaTeX 인라인 수식 렌더링 ($...$만 처리, $$...$$ 블록은 위에서 직접 처리 완료)
-        if (typeof renderMathInElement !== 'undefined') {
-            renderMathInElement(preview, {
-                delimiters: [
-                    { left: '$', right: '$', display: false }
-                ],
-                throwOnError: false // 잘못된 수식은 빨간 텍스트로 표시 (크래시 방지)
+        if (isXYChart && /^\s*x-axis\s+\[/.test(trimmed) && cjkPattern.test(trimmed)) {
+            return line.replace(/\[([^\]]+)\]/, (m, inner) => {
+                const items = inner.split(',').map(s => {
+                    const v = s.trim();
+                    return (v.startsWith('"') || !cjkPattern.test(v)) ? v : `"${v}"`;
+                });
+                return `[${items.join(', ')}]`;
             });
         }
 
-        // [v2.7.0 패치] Floating TOC - 이벤트 위임(Event Delegation) 방식
-        // 매 키입력마다 개별 아이템에 리스너를 다는 대신 부모에 1회 등록
-        if (tocEl) {
-            const headings = preview.querySelectorAll('h1, h2, h3, h4, h5, h6');
-            if (headings.length > 0) {
-                tocEl.classList.remove('hidden');
-                tocEl.innerHTML = `<div class="md-toc-title">📑 ${t('toc-title', '목차')}</div>`;
-                headings.forEach((h, idx) => {
-                    const level = parseInt(h.tagName[1]);
-                    const item = document.createElement('div');
-                    item.className = 'md-toc-item md-toc-h' + level;
-                    item.textContent = h.textContent;
-                    item.title = h.textContent;
-                    item.dataset.tocIdx = idx; // 이벤트 위임용 인덱스
-                    tocEl.appendChild(item);
-                });
-            } else {
-                tocEl.classList.add('hidden');
+        return line;
+    }).join('\n');
+}
+
+function slugifyHeading(text) {
+    return String(text || '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^\p{L}\p{N}\s-]/gu, '')
+        .replace(/\s+/g, '-')
+        .replace(/-+/g, '-') || 'section';
+}
+
+function extractSourceHeadings(docText) {
+    const lines = String(docText || '').split('\n');
+    const headings = [];
+    const slugCounts = new Map();
+    let inFence = false;
+    let fenceChar = '';
+    let fenceLen = 0;
+
+    const pushHeading = (level, rawTitle, lineNum) => {
+        const clean = rawTitle.replace(/\s+#+[ \t]*$/, '').trim();
+        const base = slugifyHeading(clean);
+        const count = slugCounts.get(base) || 0;
+        slugCounts.set(base, count + 1);
+        const slug = count === 0 ? base : `${base}-${count}`;
+        headings.push({ level, text: clean, line: lineNum, slug });
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const fenceMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/);
+        if (!inFence && fenceMatch) {
+            inFence = true;
+            fenceChar = fenceMatch[1][0];
+            fenceLen = fenceMatch[1].length;
+            continue;
+        }
+        if (inFence) {
+            const closeRe = new RegExp(`^[ ]{0,3}${escapeRegExp(fenceChar)}{${fenceLen},}[ \\t]*$`);
+            if (closeRe.test(line)) {
+                inFence = false;
+                fenceChar = '';
+                fenceLen = 0;
+            }
+            continue;
+        }
+
+        const atx = line.match(/^[ ]{0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*)$/);
+        if (atx) {
+            pushHeading(atx[1].length, atx[2] || '', i + 1);
+            continue;
+        }
+
+        if (i > 0 && lines[i - 1].trim() !== '' && !/^[ ]{0,3}(?:>|[-*+] |\d+[.)] |```|~~~)/.test(lines[i - 1])) {
+            const setext = line.match(/^[ ]{0,3}(=+|-+)[ \t]*$/);
+            if (setext && !/^---+$/.test(lines[i - 1].trim())) {
+                const level = setext[1][0] === '=' ? 1 : 2;
+                pushHeading(level, lines[i - 1], i);
             }
         }
+    }
+    return headings;
+}
+
+function setMermaidCache(key, svgHtml) {
+    if (mermaidSvgCache.has(key)) {
+        mermaidSvgCache.delete(key);
+    } else if (mermaidSvgCache.size >= MERMAID_CACHE_LIMIT) {
+        const oldestKey = mermaidSvgCache.keys().next().value;
+        if (oldestKey !== undefined) mermaidSvgCache.delete(oldestKey);
+    }
+    mermaidSvgCache.set(key, svgHtml);
+}
+
+function cleanupLeakedMermaidElements() {
+    document.querySelectorAll('body > [id^="dmermaid-"], body > [id^="mermaid-svg-"], body > [id^="mermaid-print-"]')
+        .forEach((el) => {
+            if (!el.closest('#preview') && el.parentNode) {
+                el.parentNode.removeChild(el);
+            }
+        });
+}
+
+function splitFencedBlocksForPreview(docText) {
+    const lines = String(docText || '').split('\n');
+    const segments = [];
+    let buffer = [];
+    let fenceBuffer = null;
+    let fenceChar = '';
+    let fenceLen = 0;
+    let fenceInfo = '';
+
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (!fenceBuffer) {
+            const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})(.*)$/);
+            if (openMatch) {
+                if (buffer.length > 0) {
+                    segments.push({ type: 'text', content: buffer.join('\n') });
+                    buffer = [];
+                }
+                fenceChar = openMatch[1][0];
+                fenceLen = openMatch[1].length;
+                fenceInfo = (openMatch[2] || '').trim();
+                fenceBuffer = [line];
+                continue;
+            }
+            buffer.push(line);
+        } else {
+            fenceBuffer.push(line);
+            const closeRe = new RegExp(`^[ ]{0,3}${escapeRegExp(fenceChar)}{${fenceLen},}[ \\t]*$`);
+            if (closeRe.test(line)) {
+                const isMermaid = /^mermaid(?:\s|$)/i.test(fenceInfo);
+                segments.push({
+                    type: isMermaid ? 'mermaid' : 'codefence',
+                    content: fenceBuffer.join('\n'),
+                    code: isMermaid ? fenceBuffer.slice(1, -1).join('\n').trim() : ''
+                });
+                fenceBuffer = null;
+            }
+        }
+    }
+    if (fenceBuffer) {
+        const isMermaid = /^mermaid(?:\s|$)/i.test(fenceInfo);
+        segments.push({
+            type: isMermaid ? 'mermaid' : 'codefence',
+            content: fenceBuffer.join('\n'),
+            code: isMermaid ? fenceBuffer.slice(1).join('\n').trim() : ''
+        });
+    } else if (buffer.length > 0) {
+        segments.push({ type: 'text', content: buffer.join('\n') });
+    }
+    return segments;
+}
+
+function extractMathAndCodeForPreview(docText) {
+    const segments = splitFencedBlocksForPreview(docText);
+    const katexItems = [];
+    const mermaidBlocks = [];
+    const codePhs = [];
+
+    const rebuilt = segments.map((seg) => {
+        if (seg.type === 'mermaid') {
+            const idx = mermaidBlocks.length;
+            mermaidBlocks.push({ idx, code: seg.code });
+            return `\n<div class="mermaid-placeholder" data-mermaid-id="${idx}"></div>\n`;
+        }
+        if (seg.type === 'codefence') {
+            const token = `<!--wb-cf-${codePhs.length}-->`;
+            codePhs.push({ token, content: seg.content });
+            return token;
+        }
+
+        // Non-fenced markdown segment: protect inline code spans (multi-backtick aware) and indented code
+        const inlinePhs = [];
+        let part = seg.content.replace(/(`+)([\s\S]*?)\1/g, (match) => {
+            const token = `<!--wb-ic-${inlinePhs.length}-->`;
+            inlinePhs.push({ token, content: match });
+            return token;
+        });
+        part = part.replace(/(^|\n\n)((?: {4}|\t)[^\n]+(?:\n(?: {4}|\t)[^\n]+)*)/g, (match, prefix, block) => {
+            const token = `<!--wb-ind-${inlinePhs.length}-->`;
+            inlinePhs.push({ token, content: block });
+            return `${prefix}${token}`;
+        });
+
+        // Preserve escaped dollar signs (\$) outside code
+        part = part.replace(/\\\$/g, WEBMEMO_ESC_DOLLAR_TOKEN);
+
+        // Extract block math $$...$$ (blockquote > prefix stripped inside formula)
+        part = part.replace(/\$\$([\s\S]*?)\$\$/g, (match, rawFormula) => {
+            const formula = rawFormula.replace(/^[ \t]*>[ \t]?/gm, '').trim();
+            const idx = katexItems.length;
+            katexItems.push({ idx, formula, displayMode: true });
+            return `<div class="katex-placeholder" data-katex-block="${idx}"></div>`;
+        });
+
+        // Extract inline math $...$ (exclude currency patterns like $10 and $20)
+        part = part.replace(/\$(?!\s)([^$\n]*?\S)\$(?!\d)/g, (match, rawFormula) => {
+            const formula = rawFormula.trim();
+            if (!formula) return match;
+            const idx = katexItems.length;
+            katexItems.push({ idx, formula, displayMode: false });
+            return `<span class="katex-inline-placeholder" data-katex-inline="${idx}"></span>`;
+        });
+
+        for (let i = inlinePhs.length - 1; i >= 0; i--) {
+            part = part.replace(inlinePhs[i].token, () => inlinePhs[i].content);
+        }
+        return part;
+    }).join('\n');
+
+    let finalMarkdown = rebuilt;
+    for (let i = codePhs.length - 1; i >= 0; i--) {
+        finalMarkdown = finalMarkdown.replace(codePhs[i].token, () => codePhs[i].content);
+    }
+
+    return { markdownText: finalMarkdown, katexItems, mermaidBlocks };
+}
+
+function restoreEscapedDollarsInDom(rootEl) {
+    if (!rootEl || typeof document.createTreeWalker !== 'function') return;
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+        if (node.nodeValue && node.nodeValue.includes(WEBMEMO_ESC_DOLLAR_TOKEN)) {
+            node.nodeValue = node.nodeValue.split(WEBMEMO_ESC_DOLLAR_TOKEN).join('$');
+        }
+    }
+}
+
+function getCleanHeadingText(headingEl) {
+    const clone = headingEl.cloneNode(true);
+    clone.querySelectorAll('.katex-mathml, annotation').forEach((n) => n.remove());
+    return clone.textContent.trim();
+}
+
+function updateActiveTocItem() {
+    if (!tocEl || tocEl.classList.contains('hidden')) return;
+    const headings = Array.from(preview.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+    const tocButtons = Array.from(tocEl.querySelectorAll('.md-toc-item'));
+    if (headings.length === 0 || tocButtons.length === 0) return;
+
+    const scrollTop = preview.scrollTop + 28;
+    let activeIdx = 0;
+    for (let i = 0; i < headings.length; i++) {
+        let top = 0;
+        let el = headings[i];
+        while (el && el !== preview) {
+            top += el.offsetTop;
+            el = el.offsetParent;
+        }
+        if (top <= scrollTop) {
+            activeIdx = i;
+        } else {
+            break;
+        }
+    }
+    tocButtons.forEach((btn, idx) => {
+        btn.classList.toggle('active', idx === activeIdx);
+    });
+}
+
+// [v3.0.0 패치] 렌더링 버전 토큰 (레이스 컨디션 방지) 및 Mermaid 직렬화 큐
+let renderToken = 0;
+let mermaidRenderQueue = Promise.resolve();
+
+function enqueueMermaidTask(taskFn) {
+    const run = mermaidRenderQueue.then(taskFn, taskFn);
+    mermaidRenderQueue = run.catch(() => { });
+    return run;
+}
+
+// [5차 감사 3] 마크다운 프리뷰 갱신 함수
+async function updateMarkdownPreview() {
+    const currentToken = ++renderToken;
+    const activeTab = getActiveTab();
+
+    if (appData.markdownMode) {
+        const docText = cm ? (cm.state.doc.toString() || '') : '';
+        const prevScrollTop = preview.scrollTop;
+
+        if (docText.length > MAX_PREVIEW_CHARS && !(activeTab && forcedPreviewTabIds.has(activeTab.id))) {
+            preview.textContent = '';
+            const warnBox = document.createElement('div');
+            warnBox.className = 'preview-large-warning';
+            const warnMsg = document.createElement('span');
+            warnMsg.textContent = t('msg-preview-too-large');
+            const forceBtn = document.createElement('button');
+            forceBtn.type = 'button';
+            forceBtn.id = 'btn-force-preview';
+            forceBtn.className = 'recovery-btn';
+            forceBtn.textContent = t('btn-force-preview', 'Preview Anyway');
+            forceBtn.addEventListener('click', () => {
+                if (activeTab) {
+                    forcedPreviewTabIds.add(activeTab.id);
+                    updateMarkdownPreview();
+                }
+            });
+            warnBox.appendChild(warnMsg);
+            warnBox.appendChild(forceBtn);
+            preview.appendChild(warnBox);
+            syncTocVisibility(false);
+            return;
+        }
+
+        const { markdownText, katexItems, mermaidBlocks } = extractMathAndCodeForPreview(docText);
+
+        // marked 파싱 → DOMPurify 1차 살균 (SEC-F009: id 미허용 + SANITIZE_NAMED_PROPS)
+        const parsedHtml = marked.parse(markdownText);
+        preview.innerHTML = DOMPurify.sanitize(parsedHtml, {
+            ADD_TAGS: ['div', 'span', 'input'],
+            ADD_ATTR: ['class', 'data-katex-block', 'data-katex-inline', 'data-mermaid-id', 'type', 'checked', 'disabled'],
+            SANITIZE_NAMED_PROPS: true
+        });
+        restoreEscapedDollarsInDom(preview);
+
+        // Mermaid 렌더링 (strict 모드 + 지시어 제거 + LRU 캐시 + DOM 누수 정리)
+        if (mermaidBlocks.length > 0 && typeof mermaid !== 'undefined') {
+            const isDark = ['dark', 'monokai', 'solarized-dark'].includes(appData.theme);
+            const activeThemeKey = isDark ? 'dark' : 'default';
+
+            for (const block of mermaidBlocks) {
+                const placeholder = preview.querySelector(`[data-mermaid-id="${block.idx}"]`);
+                if (!placeholder) continue;
+                try {
+                    const directiveSafe = sanitizeMermaidDirectives(block.code);
+                    const processedCode = preprocessMermaidCJK(directiveSafe);
+                    const cacheKey = `${activeThemeKey}:${processedCode}`;
+                    let sanitizedSvg = mermaidSvgCache.get(cacheKey);
+                    if (!sanitizedSvg) {
+                        sanitizedSvg = await enqueueMermaidTask(async () => {
+                            if (currentToken !== renderToken) return null;
+                            try {
+                                configureMermaidForTheme(appData.theme);
+                                const renderId = `mermaid-svg-${currentToken}-${block.idx}`;
+                                const { svg } = await mermaid.render(renderId, processedCode);
+                                const clean = DOMPurify.sanitize(svg, {
+                                    USE_PROFILES: { html: true, svg: true, svgFilters: true },
+                                    FORBID_TAGS: ['script', 'iframe', 'object', 'embed']
+                                });
+                                setMermaidCache(cacheKey, clean);
+                                return clean;
+                            } finally {
+                                cleanupLeakedMermaidElements();
+                            }
+                        });
+                    } else {
+                        setMermaidCache(cacheKey, sanitizedSvg);
+                    }
+                    if (!sanitizedSvg || currentToken !== renderToken) return;
+
+                    // 다크 테마 인쇄용 light SVG 사전 캐시 (MD-F003)
+                    if (isDark && !mermaidSvgCache.has(`default:${processedCode}`)) {
+                        await enqueueMermaidTask(async () => {
+                            if (currentToken !== renderToken) return;
+                            try {
+                                configureMermaidForTheme('white');
+                                const { svg: printSvgRaw } = await mermaid.render(`mermaid-print-${currentToken}-${block.idx}`, processedCode);
+                                const sanitizedPrintSvg = DOMPurify.sanitize(printSvgRaw, {
+                                    USE_PROFILES: { html: true, svg: true, svgFilters: true },
+                                    FORBID_TAGS: ['script', 'iframe', 'object', 'embed']
+                                });
+                                setMermaidCache(`default:${processedCode}`, sanitizedPrintSvg);
+                            } catch (ignored) {
+                            } finally {
+                                cleanupLeakedMermaidElements();
+                                configureMermaidForTheme(appData.theme);
+                            }
+                        });
+                    }
+
+                    if (currentToken !== renderToken) return;
+                    placeholder.innerHTML = sanitizedSvg;
+                    placeholder.dataset.mermaidCacheKey = processedCode;
+                    placeholder.classList.add('mermaid-rendered');
+                } catch (err) {
+                    if (currentToken !== renderToken) return;
+                    const errDiv = document.createElement('div');
+                    errDiv.className = 'mermaid-error';
+                    errDiv.textContent = `${t('msg-mermaid-error')} ${err && err.message ? err.message : String(err)}`;
+                    placeholder.textContent = '';
+                    placeholder.appendChild(errDiv);
+                }
+            }
+        }
+
+        if (currentToken !== renderToken) return;
+
+        // KaTeX 블록 & 인라인 수식 복원 (trust: false + annotation 허용 + DOMPurify 살균)
+        if (katexItems.length > 0 && typeof katex !== 'undefined') {
+            for (const item of katexItems) {
+                const attr = item.displayMode ? 'data-katex-block' : 'data-katex-inline';
+                const placeholder = preview.querySelector(`[${attr}="${item.idx}"]`);
+                if (!placeholder) continue;
+                try {
+                    const renderedMath = katex.renderToString(item.formula, {
+                        displayMode: item.displayMode,
+                        throwOnError: false,
+                        trust: false
+                    });
+                    const sanitizedMath = DOMPurify.sanitize(renderedMath, {
+                        USE_PROFILES: { html: true, mathMl: true, svg: true },
+                        ADD_TAGS: ['annotation'],
+                        ADD_ATTR: ['encoding']
+                    });
+                    const wrapper = document.createElement(item.displayMode ? 'div' : 'span');
+                    wrapper.innerHTML = sanitizedMath;
+                    placeholder.replaceWith(...wrapper.childNodes);
+                } catch (e) {
+                    const errEl = document.createElement(item.displayMode ? 'div' : 'span');
+                    errEl.className = 'katex-error';
+                    errEl.textContent = `${t('msg-katex-error')} ${e && e.message ? e.message : String(e)}`;
+                    placeholder.replaceWith(errEl);
+                }
+            }
+        }
+
+        // Floating TOC 생성 (DOM API 전용 + button 요소 + sourceLine 정확 매핑)
+        const headings = preview.querySelectorAll('h1, h2, h3, h4, h5, h6');
+        const sourceHeadings = extractSourceHeadings(docText);
+        if (tocEl && headings.length > 0) {
+            tocEl.textContent = '';
+            const tocTitle = document.createElement('div');
+            tocTitle.className = 'md-toc-title';
+            tocTitle.textContent = `📑 ${t('toc-title', '목차')}`;
+            tocEl.appendChild(tocTitle);
+
+            headings.forEach((h, idx) => {
+                const level = parseInt(h.tagName[1], 10);
+                const cleanText = getCleanHeadingText(h);
+                const srcInfo = sourceHeadings[idx];
+                h.dataset.headingSlug = srcInfo ? srcInfo.slug : slugifyHeading(cleanText);
+
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'md-toc-item md-toc-h' + level;
+                item.textContent = cleanText;
+                item.title = cleanText;
+                item.dataset.tocIdx = String(idx);
+                if (srcInfo) {
+                    item.dataset.sourceLine = String(srcInfo.line);
+                }
+                tocEl.appendChild(item);
+            });
+            syncTocVisibility(true);
+            updateActiveTocItem();
+        } else {
+            if (tocEl) tocEl.textContent = '';
+            syncTocVisibility(false);
+        }
+
+        preview.scrollTop = prevScrollTop;
     } else {
-        if (tocEl) tocEl.classList.add('hidden');
+        syncTocVisibility(false);
     }
 }
 
 let statusTimeout;
-// [v2.6.0] 상태 메시지 표시 (i18n 버그 수정)
-// 이전: 2초 후 하드코딩 '준비됨'으로 복귀 → 타 언어에서 한국어 표시
 function showStatus(msg) {
     statusMsgEl.textContent = msg;
     clearTimeout(statusTimeout);
     statusTimeout = setTimeout(() => {
-        const readyMsg = (i18nDict[appData.uiLang] && i18nDict[appData.uiLang]['status-ready']) || '준비됨';
+        const readyMsg = (i18nDict[appData.uiLang] && i18nDict[appData.uiLang]['status-ready']) || 'Ready';
         statusMsgEl.textContent = readyMsg;
     }, 2000);
 }
@@ -1383,25 +2719,32 @@ const fileOptions = {
 async function handleOpenFile() {
     try {
         if (window.showOpenFilePicker) {
-            const [handle] = await window.showOpenFilePicker(fileOptions);
-            const file = await handle.getFile();
-            const content = await file.text();
-            addTab(file.name, content, 'text/plain', handle);
-            showStatus(t('msg-file-opened'));
+            const handles = await window.showOpenFilePicker({ ...fileOptions, multiple: true });
+            const entries = [];
+            for (const handle of handles) {
+                const file = await handle.getFile();
+                const content = await file.text();
+                entries.push({ name: file.name, content, handle });
+            }
+            if (entries.length > 0) {
+                await addTabsBatch(entries);
+                showStatus(t('msg-file-opened'));
+            }
         } else {
-            // Fallback for HTTP / Unsupported browsers
             const input = document.createElement('input');
             input.type = 'file';
+            input.multiple = true;
             input.accept = '.txt,.md,.json,.js,.html,.css,.py,.c,.cpp,.rs,.cs,.java,.sql';
-            input.onchange = e => {
-                const file = e.target.files[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = ev => {
-                    addTab(file.name, ev.target.result, 'text/plain', null);
-                    showStatus(t('msg-file-opened'));
-                };
-                reader.readAsText(file);
+            input.onchange = async (e) => {
+                const files = Array.from(e.target.files || []);
+                if (files.length === 0) return;
+                const entries = await Promise.all(files.map(async (file) => ({
+                    name: file.name,
+                    content: await file.text(),
+                    handle: null
+                })));
+                await addTabsBatch(entries);
+                showStatus(t('msg-file-opened'));
             };
             input.click();
         }
@@ -1414,33 +2757,37 @@ async function handleOpenFile() {
 }
 
 async function handleSaveFile(saveAs = false) {
-    const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
-    if (!activeTab) return;
+    const activeTab = getActiveTab();
+    if (!activeTab) return false;
+    if (activeTab.readonly) {
+        showStatus(t('msg-readonly-locked'));
+        return false;
+    }
 
-    // [감사 3] 수동 저장 시 자동 저장 디바운스 타이머 선행 클리어
-    // 자동 저장 타이머가 만료되는 시점과 수동 저장이 동시 실행되는 경쟁 조건(Race Condition) 방지
     clearTimeout(window.saveTimer);
+    window.saveTimer = null;
 
     try {
         let suggestedName = activeTab.title;
-        if (suggestedName.includes('무제') || suggestedName.includes('새 문서')) {
+        if (isDefaultTabTitle(suggestedName)) {
             const newName = prompt(t('prompt-save-name', 'Enter file name (syntax coloring will apply):'), "untitled.txt");
             if (newName && newName.trim() !== '') {
-                // [감사 4-1] OS 파일명 금지 특수문자 자동 치환
-                // \ / : * ? " < > | 를 언더스코어로 대체하여 AbortError 방지
                 suggestedName = newName.trim().replace(/[\\/:*?"<>|]/g, '_');
                 activeTab.title = suggestedName;
                 renderTabs();
-                autoDetectSyntax(suggestedName);
+                autoDetectSyntax(suggestedName, { skipSave: true });
             } else {
-                return; // Cancelled
+                return false; // Cancelled
             }
         }
 
         if (window.showSaveFilePicker) {
             let handle = activeTab.handle;
+            if (handle && typeof handle.queryPermission !== 'function') {
+                handle = null;
+                activeTab.handle = null;
+            }
 
-            // Verify permission if handle exists from DB
             if (handle && !saveAs) {
                 const opts = { mode: 'readwrite' };
                 if ((await handle.queryPermission(opts)) !== 'granted') {
@@ -1451,13 +2798,10 @@ async function handleSaveFile(saveAs = false) {
             }
 
             if (!handle || saveAs) {
-                let suggestedName = activeTab.title;
-                if (suggestedName.includes('무제') || suggestedName.includes('새 문서')) {
-                    suggestedName = "untitled.txt";
-                }
+                const pickerName = isDefaultTabTitle(activeTab.title) ? "untitled.txt" : activeTab.title;
                 handle = await window.showSaveFilePicker({
                     ...fileOptions,
-                    suggestedName: suggestedName
+                    suggestedName: pickerName
                 });
                 activeTab.handle = handle;
                 activeTab.title = handle.name;
@@ -1467,111 +2811,159 @@ async function handleSaveFile(saveAs = false) {
             await writable.write(activeTab.content);
             await writable.close();
 
-            // Remove modification star and auto-detect syntax based on new name
             activeTab.isModified = false;
-            const currentTabUI = document.querySelector(`.tab[data-id="${appData.activeTabId}"] .tab-title`);
-            if (currentTabUI) currentTabUI.classList.remove('modified');
-            autoDetectSyntax(handle.name);
+            syncDirtyVisual(activeTab.id, false);
+            await autoDetectSyntax(handle.name, { skipSave: true });
 
-            renderTabs(); // Refresh titles
-            saveToStorage();
+            renderTabs();
+            await saveToStorage();
             showStatus(t('msg-file-saved'));
+            return true;
         } else {
-            // Fallback: Download via blob
-            let suggestedName = activeTab.title;
-            if (suggestedName.includes('무제') || suggestedName.includes('새 문서')) {
-                suggestedName = "untitled.txt";
-            }
-
-            // Re-use downloadFile logic
-            const blob = new Blob([activeTab.content], { type: 'text/plain' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = suggestedName;
-            document.body.appendChild(a);
-            a.click();
-            setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+            const downloadName = isDefaultTabTitle(activeTab.title) ? "untitled.txt" : activeTab.title;
+            runtimeAdapters.downloadAdapter.downloadBlob(activeTab.content, downloadName, 'text/plain');
 
             activeTab.isModified = false;
-            const currentTabUI = document.querySelector(`.tab[data-id="${appData.activeTabId}"] .tab-title`);
-            if (currentTabUI) currentTabUI.classList.remove('modified');
+            syncDirtyVisual(activeTab.id, false);
 
+            await saveToStorage();
             showStatus(t('msg-file-downloaded'));
+            return true;
         }
     } catch (err) {
         if (err.name !== 'AbortError') {
             console.error('File save error:', err);
             showStatus(t('msg-file-save-failed'));
         }
+        return false;
     }
 }
 
-// Workspace JSON Downloader (Fallback)
+// Workspace JSON Downloader
 function downloadFile(content, extension, mimeType, suggestedTitle) {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${suggestedTitle}.${extension}`;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+    runtimeAdapters.downloadAdapter.downloadBlob(content, `${suggestedTitle}.${extension}`, mimeType);
 }
 
 function backupWorkspace() {
     const dateStr = new Date().toISOString().slice(0, 10);
-    const dataToBackup = { ...appData };
-    dataToBackup.tabs = dataToBackup.tabs.map(t => ({ ...t, handle: null })); // remove non-json handles
+    const dataToBackup = buildPersistableState(true);
     downloadFile(JSON.stringify(dataToBackup, null, 2), 'json', 'application/json', `webmemo_ws_${dateStr}`);
     showStatus(t('msg-backup-done'));
 }
 
 // Setup Event Listeners
 function setupEventListeners() {
+    if (!lifecycleListenersBound) {
+        lifecycleListenersBound = true;
+        document.addEventListener('visibilitychange', () => {
+            if (runtimeAdapters.lifecycleAdapter.getVisibilityState() === 'hidden') {
+                flushPendingSave();
+            } else {
+                Promise.resolve(runtimeAdapters.storageAdapter.ready()).catch(() => runtimeAdapters.storageAdapter.reset());
+                if (pendingEmergencyOffer) {
+                    showRecoveryBanner();
+                }
+            }
+        });
+        window.addEventListener('pagehide', () => {
+            flushPendingSave();
+        });
+        document.addEventListener('freeze', () => {
+            flushPendingSave();
+        });
+        document.addEventListener('resume', () => {
+            Promise.resolve(runtimeAdapters.storageAdapter.ready()).catch(() => runtimeAdapters.storageAdapter.reset());
+            if (pendingEmergencyOffer && runtimeAdapters.lifecycleAdapter.getVisibilityState() === 'visible') {
+                showRecoveryBanner();
+            }
+        });
+    }
+
+    if (eventListenersBound) return;
+    eventListenersBound = true;
+
     btnAddTab.addEventListener('click', () => addTab());
     btnUndoTab.addEventListener('click', undoCloseTab);
+
+    if (tabContainer) {
+        tabContainer.addEventListener('scroll', () => updateTabScrollButtons());
+        tabContainer.addEventListener('wheel', (e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                tabContainer.scrollLeft += e.deltaY;
+                e.preventDefault();
+                updateTabScrollButtons();
+            }
+        }, { passive: false });
+    }
+    if (btnTabScrollLeft) {
+        btnTabScrollLeft.addEventListener('click', () => {
+            tabContainer.scrollBy({ left: -180, behavior: 'smooth' });
+        });
+    }
+    if (btnTabScrollRight) {
+        btnTabScrollRight.addEventListener('click', () => {
+            tabContainer.scrollBy({ left: 180, behavior: 'smooth' });
+        });
+    }
+
+    // Recovery banner buttons
+    const btnRecoveryRetry = document.getElementById('btn-recovery-retry');
+    const btnRecoveryDownload = document.getElementById('btn-recovery-download');
+    const btnRecoveryDismiss = document.getElementById('btn-recovery-dismiss');
+    if (btnRecoveryRetry) {
+        btnRecoveryRetry.addEventListener('click', () => enqueueSave());
+    }
+    if (btnRecoveryDownload) {
+        btnRecoveryDownload.addEventListener('click', () => downloadEmergencyBackupManual());
+    }
+    if (btnRecoveryDismiss) {
+        btnRecoveryDismiss.addEventListener('click', () => {
+            pendingEmergencyOffer = false;
+            hideRecoveryBanner();
+        });
+    }
 
     // Zoom
     document.getElementById('btn-zoom-in').addEventListener('click', () => setFontSize(appData.fontSize + 2));
     document.getElementById('btn-zoom-out').addEventListener('click', () => setFontSize(appData.fontSize - 2));
 
-    // Zen Mode
+    // Zen Mode (Fullscreen API + CSS fallback)
     document.getElementById('btn-zen').addEventListener('click', () => {
-        document.body.classList.toggle('zen-mode');
-        // cm.refresh() not needed in CM6;
-        showStatus(t('msg-zen-toggle'));
+        const entering = !document.body.classList.contains('zen-mode');
+        if (entering) {
+            document.body.classList.add('zen-mode');
+            if (document.documentElement.requestFullscreen) {
+                Promise.resolve(document.documentElement.requestFullscreen()).catch(() => { });
+            }
+            showStatus(t('msg-zen-toggle'));
+        } else {
+            document.body.classList.remove('zen-mode');
+            if (document.fullscreenElement && document.exitFullscreen) {
+                Promise.resolve(document.exitFullscreen()).catch(() => { });
+            }
+            showStatus(t('msg-zen-exit'));
+        }
     });
 
     // Theme Selector
     themeSelect.addEventListener('change', (e) => setTheme(e.target.value));
 
-    // Language Selector
-    langSelect.addEventListener('change', (e) => {
-        const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
+    // Language Selector (ReadOnly guard + per-tab markdownMode synced)
+    langSelect.addEventListener('change', async (e) => {
+        const activeTab = getActiveTab();
         if (activeTab) {
+            if (activeTab.readonly) {
+                langSelect.value = activeTab.lang || 'Plain Text';
+                showStatus(t('msg-readonly-locked'));
+                return;
+            }
             activeTab.lang = e.target.value;
-            const langDesc = languages.find(l => l.name === activeTab.lang || l.name.toLowerCase() === activeTab.lang.toLowerCase() || (l.alias && l.alias.includes(activeTab.lang.toLowerCase())));
-            if (langDesc) {
-                langDesc.load().then(ls => cm.dispatch({ effects: languageConf.reconfigure(ls) }));
-            } else {
-                cm.dispatch({ effects: languageConf.reconfigure([]) });
-            }
-
-            // Toggle Markdown Mode
-            if (activeTab.lang === 'Markdown') {
-                appData.markdownMode = true;
-                btnMarkdown.classList.add('active');
-                preview.classList.remove('hidden');
-                updateMarkdownPreview();
-            } else {
-                appData.markdownMode = false;
-                btnMarkdown.classList.remove('active');
-                preview.classList.add('hidden');
-            }
-
+            activeTab.markdownMode = activeTab.lang === 'Markdown';
+            await reconfigureEditorLanguage(activeTab.lang, activeTab.id);
+            syncMarkdownModeUI(activeTab);
+            updateMarkdownPreview();
             saveToStorage();
-            showStatus(`언어: ${e.target.options[e.target.selectedIndex].text}`);
+            showStatus(tf('msg-lang-changed', { lang: e.target.options[e.target.selectedIndex].text }));
         }
     });
 
@@ -1581,32 +2973,108 @@ function setupEventListeners() {
         uiLangSelect.addEventListener('change', (e) => {
             applyLanguage(e.target.value);
             saveToStorage();
-            showStatus(i18nDict[appData.uiLang]['status-ready'] || '준비됨');
+            showStatus(t('status-ready'));
         });
     }
 
-    // Markdown Toggle
+    // Markdown Toggle (per-tab markdownMode)
     btnMarkdown.addEventListener('click', () => {
-        appData.markdownMode = !appData.markdownMode;
-        if (appData.markdownMode) {
-            btnMarkdown.classList.add('active');
-            preview.classList.remove('hidden');
-        } else {
-            btnMarkdown.classList.remove('active');
-            preview.classList.add('hidden');
+        const activeTab = getActiveTab();
+        const nextMode = !(activeTab ? activeTab.markdownMode : appData.markdownMode);
+        if (activeTab) {
+            activeTab.markdownMode = nextMode;
         }
+        syncMarkdownModeUI(activeTab || { markdownMode: nextMode });
         updateMarkdownPreview();
         saveToStorage();
-        // cm.refresh() not needed in CM6;
     });
 
+    // TOC Toggle & Desktop Panel Resizer (MD-F002)
+    if (btnTocToggle) {
+        btnTocToggle.addEventListener('click', () => {
+            userTocOpen = !userTocOpen;
+            const hasHeadings = !!(tocEl && tocEl.querySelectorAll('.md-toc-item').length > 0);
+            syncTocVisibility(hasHeadings);
+        });
+    }
+
+    if (panelResizer) {
+        let isResizing = false;
+        panelResizer.addEventListener('mousedown', (e) => {
+            if (!appData.markdownMode || window.innerWidth <= 768) return;
+            e.preventDefault();
+            isResizing = true;
+            document.body.style.cursor = 'col-resize';
+        });
+        document.addEventListener('mousemove', (e) => {
+            if (!isResizing) return;
+            const contentAreaEl = document.getElementById('content-area');
+            if (!contentAreaEl) return;
+            const rect = contentAreaEl.getBoundingClientRect();
+            const tocWidth = (tocEl && !tocEl.classList.contains('hidden')) ? tocEl.offsetWidth : 0;
+            const availableWidth = Math.max(200, rect.width - tocWidth);
+            const rawPct = ((e.clientX - rect.left) / availableWidth) * 100;
+            editorSplitPercent = Math.min(80, Math.max(20, Math.round(rawPct * 10) / 10));
+            applySplitLayout();
+        });
+        document.addEventListener('mouseup', () => {
+            if (isResizing) {
+                isResizing = false;
+                document.body.style.cursor = '';
+            }
+        });
+        panelResizer.addEventListener('keydown', (e) => {
+            if (!appData.markdownMode || window.innerWidth <= 768) return;
+            if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                editorSplitPercent = Math.max(20, editorSplitPercent - 2);
+                applySplitLayout();
+            } else if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                editorSplitPercent = Math.min(80, editorSplitPercent + 2);
+                applySplitLayout();
+            }
+        });
+    }
+
+    if (preview) {
+        preview.addEventListener('click', (e) => {
+            const link = e.target.closest('a');
+            if (!link) return;
+            const href = (link.getAttribute('href') || '').trim();
+            if (href.startsWith('#')) {
+                e.preventDefault();
+                const targetSlug = decodeURIComponent(href.slice(1)).toLowerCase();
+                if (!targetSlug) return;
+                const heading = Array.from(preview.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+                    .find((h) => (h.dataset.headingSlug || '').toLowerCase() === targetSlug);
+                if (heading) {
+                    let top = 0;
+                    let el = heading;
+                    while (el && el !== preview) {
+                        top += el.offsetTop;
+                        el = el.offsetParent;
+                    }
+                    preview.scrollTo({ top: Math.max(0, top - 16), behavior: 'smooth' });
+                }
+            }
+        });
+
+        let tocScrollRaf = 0;
+        preview.addEventListener('scroll', () => {
+            if (tocScrollRaf) return;
+            tocScrollRaf = requestAnimationFrame(() => {
+                tocScrollRaf = 0;
+                updateActiveTocItem();
+            });
+        });
+    }
+
     // [v2.4.0] Word Wrap 슬라이딩 토글 스위치 이벤트 핸들러
-    // 체크박스 상태 변경 시 Compartment의 reconfigure로 즉시 적용 (에디터 재생성 없음)
     const toggleWordwrap = document.getElementById('toggle-wordwrap');
     if (toggleWordwrap) {
         toggleWordwrap.addEventListener('change', (e) => {
             appData.wordWrap = e.target.checked;
-            // Compartment reconfigure로 런타임 동적 줄바꿈 토글
             cm.dispatch({
                 effects: wrapConf.reconfigure(
                     appData.wordWrap ? EditorView.lineWrapping : []
@@ -1614,18 +3082,16 @@ function setupEventListeners() {
             });
             saveToStorage();
             const statusMsg = appData.wordWrap
-                ? (i18nDict[appData.uiLang]['label-wordwrap'] || 'Wrap') + ' ON'
-                : (i18nDict[appData.uiLang]['label-wordwrap'] || 'Wrap') + ' OFF';
+                ? t('label-wordwrap', 'Wrap') + ' ON'
+                : t('label-wordwrap', 'Wrap') + ' OFF';
             showStatus(statusMsg);
         });
     }
 
     // [v2.8.0] Vim 모드 슬라이딩 토글 스위치 이벤트 핸들러
-    // Compartment reconfigure로 런타임에 Vim 확장을 동적 on/off
     const toggleVim = document.getElementById('toggle-vim');
     if (toggleVim) {
-        // 저장된 상태 복원
-        toggleVim.checked = appData.vimMode;
+        toggleVim.checked = !!appData.vimMode;
         toggleVim.addEventListener('change', (e) => {
             appData.vimMode = e.target.checked;
             cm.dispatch({
@@ -1638,50 +3104,31 @@ function setupEventListeners() {
         });
     }
 
-    // [v2.7.0 패치] TOC 이벤트 위임: 부모 컨테이너에 1회만 등록
-    // updateMarkdownPreview()에서 DOM을 매번 재생성해도 리스너가 누적되지 않음
-    const tocContainer = document.getElementById('md-toc');
-    if (tocContainer) {
-        tocContainer.addEventListener('click', (e) => {
+    // [v2.7.0 패치 + MD-F007] TOC 이벤트 위임 (sourceLine 기반 정확 이동)
+    if (tocEl) {
+        tocEl.addEventListener('click', (e) => {
             const item = e.target.closest('.md-toc-item');
             if (!item) return;
-            const idx = parseInt(item.dataset.tocIdx);
+            const idx = parseInt(item.dataset.tocIdx, 10);
             const headings = preview.querySelectorAll('h1, h2, h3, h4, h5, h6');
             if (headings[idx]) {
-                // [v3.0.0 패치] 프리뷰 컨테이너 내부 스크롤 (레이아웃 깨짐 방지)
-                // offsetParent 체인을 순회하여 프리뷰 컨테이너 기준 절대 좌표 계산
-                const previewEl = document.getElementById('preview');
-                if (previewEl) {
-                    let top = 0;
-                    let el = headings[idx];
-                    // offsetParent 체인을 따라가며 프리뷰까지의 누적 offsetTop 계산
-                    while (el && el !== previewEl) {
-                        top += el.offsetTop;
-                        el = el.offsetParent;
-                    }
-                    previewEl.scrollTo({ top: Math.max(0, top - 16), behavior: 'smooth' });
+                let top = 0;
+                let el = headings[idx];
+                while (el && el !== preview) {
+                    top += el.offsetTop;
+                    el = el.offsetParent;
                 }
-                // [쟌둥이 헤딩 수정] 문자열 검색 대신 n번째 헤딩 출현 순서로 정확한 라인 찾기
-                // 동일한 텍스트의 헤딩이 여러 개 있어도 정확한 위치로 이동
-                const docText = cm.state.doc.toString();
-                const lines = docText.split('\n');
-                const headingText = headings[idx].textContent.trim();
-                let matchCount = 0; // 동일 헤딩 출현 횟수 카운터
-                // 이 헤딩이 프리뷰에서 몇 번째 동일 헤딩인지 계산
-                let targetOccurrence = 0;
-                for (let h = 0; h < idx; h++) {
-                    if (headings[h].textContent.trim() === headingText) targetOccurrence++;
+                preview.scrollTo({ top: Math.max(0, top - 16), behavior: 'smooth' });
+
+                const sourceLine = parseInt(item.dataset.sourceLine || '0', 10);
+                if (cm && sourceLine > 0 && sourceLine <= cm.state.doc.lines) {
+                    const pos = cm.state.doc.line(sourceLine).from;
+                    cm.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
                 }
-                for (let i = 0; i < lines.length; i++) {
-                    if (lines[i].replace(/^#+\s*/, '').trim() === headingText) {
-                        if (matchCount === targetOccurrence) {
-                            const pos = cm.state.doc.line(i + 1).from;
-                            cm.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
-                            break;
-                        }
-                        matchCount++;
-                    }
-                }
+            }
+            if (window.innerWidth <= 768) {
+                userTocOpen = false;
+                syncTocVisibility(true);
             }
         });
     }
@@ -1692,28 +3139,40 @@ function setupEventListeners() {
     document.getElementById('btn-save-as').addEventListener('click', () => handleSaveFile(true));
     document.getElementById('btn-open').addEventListener('click', handleOpenFile);
 
-    // Backup & Restore
+    // Backup & Restore (Schema-validated + size bound SEC-F011 + async initApp)
     document.getElementById('btn-backup').addEventListener('click', backupWorkspace);
     document.getElementById('btn-restore').addEventListener('click', () => restoreInput.click());
     restoreInput.addEventListener('change', async (e) => {
         const file = e.target.files[0];
         if (!file) return;
+        if (file.size > MAX_RESTORE_FILE_BYTES) {
+            alert(t('msg-restore-too-large'));
+            e.target.value = '';
+            return;
+        }
         const reader = new FileReader();
         reader.onload = async (event) => {
             try {
                 const parsed = JSON.parse(event.target.result);
-                if (parsed.tabs) {
-                    appData = parsed;
-                    await saveToStorage();
+                const sanitized = sanitizeWorkspaceData(parsed, { preserveHandles: false, requireTabs: true });
 
-                    // Full refresh layout
-                    cm.destroy();
-                    editorTextarea.value = '';
-                    closedTabs = [];
-                    initApp();
-
-                    showStatus(t('msg-backup-restored'));
+                const hasProtectedTabs = appData.tabs.some((tab) => tab.readonly || tab.isModified);
+                if (hasProtectedTabs) {
+                    const confirmed = runtimeAdapters.confirmAdapter.confirm(t('confirm-restore'));
+                    if (!confirmed) return;
                 }
+
+                appData = sanitized;
+                tabEditorStates.clear();
+                forcedPreviewTabIds.clear();
+                await saveToStorage();
+
+                if (cm) cm.destroy();
+                editorTextarea.value = '';
+                closedTabs = [];
+                await initApp({ skipStorageLoad: true });
+
+                showStatus(t('msg-backup-restored'));
             } catch (err) {
                 alert(t('msg-backup-invalid'));
             }
@@ -1726,8 +3185,16 @@ function setupEventListeners() {
     document.getElementById('btn-print').addEventListener('click', () => window.print());
 
     // Editor Commands (Cut, Copy, Paste, Undo, Redo, Search)
-    document.getElementById('btn-undo').addEventListener('click', () => undo(cm));
-    document.getElementById('btn-redo').addEventListener('click', () => redo(cm));
+    document.getElementById('btn-undo').addEventListener('click', () => {
+        const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
+        if (activeTab && activeTab.readonly) { showStatus(t('msg-readonly-locked')); return; }
+        undo(cm);
+    });
+    document.getElementById('btn-redo').addEventListener('click', () => {
+        const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
+        if (activeTab && activeTab.readonly) { showStatus(t('msg-readonly-locked')); return; }
+        redo(cm);
+    });
 
     document.getElementById('btn-search').addEventListener('click', () => {
         const searchModal = document.getElementById('search-modal');
@@ -1737,8 +3204,6 @@ function setupEventListeners() {
         searchInput.select();
     });
 
-    // [7차 감사 1] 읽기 전용 모드에서 Cut/Paste 방어 가드
-    // CM6 readOnly는 키보드 입력만 막고 cm.dispatch()로 주입되는 프로그래마톱 변경은 차단 못함
     document.getElementById('btn-cut').addEventListener('click', () => {
         const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
         if (activeTab && activeTab.readonly) { showStatus(t('msg-readonly-locked')); return; }
@@ -1746,16 +3211,16 @@ function setupEventListeners() {
         if (selection) {
             navigator.clipboard.writeText(selection).then(() => {
                 cm.dispatch(cm.state.replaceSelection(''));
-                showStatus(i18nDict[appData.uiLang]['status-ready'] || '잘라내기 완료');
-            }).catch(e => showStatus(t('msg-clipboard-denied')));
+                showStatus(t('msg-cut-done'));
+            }).catch(() => showStatus(t('msg-clipboard-denied')));
         }
     });
 
     document.getElementById('btn-copy').addEventListener('click', () => {
         const selection = cm.state.sliceDoc(cm.state.selection.main.from, cm.state.selection.main.to);
         if (selection) {
-            navigator.clipboard.writeText(selection).then(() => showStatus(i18nDict[appData.uiLang]['status-ready'] || '복사 완료'))
-                .catch(e => showStatus(t('msg-clipboard-denied')));
+            navigator.clipboard.writeText(selection).then(() => showStatus(t('msg-copy-done')))
+                .catch(() => showStatus(t('msg-clipboard-denied')));
         }
     });
 
@@ -1765,9 +3230,9 @@ function setupEventListeners() {
         navigator.clipboard.readText().then(text => {
             if (text) {
                 cm.dispatch(cm.state.replaceSelection(text));
-                showStatus(i18nDict[appData.uiLang]['status-ready'] || '붙여넣기 완료');
+                showStatus(t('msg-paste-done'));
             }
-        }).catch(e => showStatus(t('msg-clipboard-denied')));
+        }).catch(() => showStatus(t('msg-clipboard-denied')));
     });
 
     document.getElementById('btn-copy-all').addEventListener('click', async () => {
@@ -1785,8 +3250,7 @@ function setupEventListeners() {
         if (activeTab) {
             activeTab.readonly = !activeTab.readonly;
             cm.dispatch({ effects: readOnlyConf.reconfigure(EditorState.readOnly.of(!!activeTab.readonly)) });
-            if (activeTab.readonly) btnReadonly.classList.add('active');
-            else btnReadonly.classList.remove('active');
+            btnReadonly.classList.toggle('active', !!activeTab.readonly);
             renderTabs();
             saveToStorage();
             showStatus(activeTab.readonly ? t('msg-readonly-locked') : t('status-ready'));
@@ -1794,22 +3258,54 @@ function setupEventListeners() {
     });
 
     // Keyboard Shortcuts Override
-    // [v3.0.0 패치] Mac Cmd 키 지원: ctrlKey || metaKey로 크로스 플랫폼 단축키
     document.addEventListener('keydown', (e) => {
-        const modKey = e.ctrlKey || e.metaKey; // Ctrl(Win/Linux) 또는 Cmd(Mac)
-        // [3차 감사 3] ESC 키로 젠 모드 탈출
-        // [4차 감사 2] 검색/확인 모달이 열려있으면 젠 모드 종료 건너뛰기 (ESC 버블링 충돌 방지)
+        const modKey = e.ctrlKey || e.metaKey;
+        const confirmOpen = confirmModal && !confirmModal.classList.contains('hidden');
+        if (confirmOpen) {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                pendingCloseTabId = null;
+                closeConfirmModal(true);
+                return;
+            }
+            if (e.key === 'Tab') {
+                const buttons = Array.from(confirmModal.querySelectorAll('button:not(:disabled)'));
+                if (buttons.length > 0) {
+                    const first = buttons[0];
+                    const last = buttons[buttons.length - 1];
+                    if (e.shiftKey && document.activeElement === first) {
+                        e.preventDefault();
+                        last.focus();
+                    } else if (!e.shiftKey && document.activeElement === last) {
+                        e.preventDefault();
+                        first.focus();
+                    }
+                }
+                return;
+            }
+        }
+
         if (e.key === 'Escape' && document.body.classList.contains('zen-mode')) {
             const searchModal = document.getElementById('search-modal');
-            const confirmModal = document.getElementById('confirm-modal');
-            // 검색 모달이나 확인 모달이 열린 상태라면 젠 모드 탈출 억제 (모달만 닫히도록)
-            if ((searchModal && !searchModal.classList.contains('hidden')) ||
-                (confirmModal && !confirmModal.classList.contains('hidden'))) {
+            if ((searchModal && !searchModal.classList.contains('hidden')) || confirmOpen) {
                 return;
             }
             document.body.classList.remove('zen-mode');
-            if (document.fullscreenElement) document.exitFullscreen();
+            if (document.fullscreenElement && document.exitFullscreen) {
+                Promise.resolve(document.exitFullscreen()).catch(() => { });
+            }
             showStatus(t('msg-zen-exit'));
+            return;
+        }
+        if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'w') {
+            e.preventDefault();
+            requestCloseTab(appData.activeTabId);
+            return;
+        }
+        const isStandalonePwa = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches;
+        if (modKey && isStandalonePwa && !e.shiftKey && e.key.toLowerCase() === 'w') {
+            e.preventDefault();
+            requestCloseTab(appData.activeTabId);
             return;
         }
         if (modKey && e.shiftKey && e.key.toLowerCase() === 't') {
@@ -1821,21 +3317,13 @@ function setupEventListeners() {
         } else if (e.key === 'F11') {
             e.preventDefault();
             document.getElementById('btn-zen').click();
-            // [v2.6.0] Ctrl+PageDown(다음 탭) / Ctrl+PageUp(이전 탭) 전환
-            // Ctrl+Tab은 브라우저 시스템 단축키로 오버라이딩 불가
-            // VS Code 표준 에디터 단축키 사용
         } else if (modKey && (e.key === 'PageDown' || e.key === 'PageUp')) {
             e.preventDefault();
             const currentIdx = appData.tabs.findIndex(t => t.id === appData.activeTabId);
             if (appData.tabs.length > 1) {
-                let nextIdx;
-                if (e.key === 'PageUp') {
-                    // Ctrl+PageUp → 이전 탭 (순환)
-                    nextIdx = (currentIdx - 1 + appData.tabs.length) % appData.tabs.length;
-                } else {
-                    // Ctrl+PageDown → 다음 탭 (순환)
-                    nextIdx = (currentIdx + 1) % appData.tabs.length;
-                }
+                const nextIdx = e.key === 'PageUp'
+                    ? (currentIdx - 1 + appData.tabs.length) % appData.tabs.length
+                    : (currentIdx + 1) % appData.tabs.length;
                 switchTab(appData.tabs[nextIdx].id);
             }
         } else if (modKey) {
@@ -1845,15 +3333,18 @@ function setupEventListeners() {
                 case 'o': e.preventDefault(); handleOpenFile(); break;
                 case 'm': e.preventDefault(); btnMarkdown.click(); break;
                 case 'p': e.preventDefault(); window.print(); break;
+                case '=':
+                case '+': e.preventDefault(); setFontSize(appData.fontSize + 2); break;
+                case '-':
+                case '_': e.preventDefault(); setFontSize(appData.fontSize - 2); break;
             }
         }
     });
 
-    // Window Resize fixes CM layout
-    window.addEventListener('resize', () => { /* cm.refresh() not needed in CM6 */ });
+    window.addEventListener('resize', () => {
+        updateTabScrollButtons();
+    });
 
-    // [3차 감사 3] 브라우저 전체화면(ESC) 종료 시 젠 모드 클래스 동기화
-    // 브라우저 네이티브 ESC로 전체화면을 빠져나와도 zen-mode 클래스가 남는 문제 방지
     document.addEventListener('fullscreenchange', () => {
         if (!document.fullscreenElement && document.body.classList.contains('zen-mode')) {
             document.body.classList.remove('zen-mode');
@@ -1861,129 +3352,171 @@ function setupEventListeners() {
         }
     });
 
-    // [3차 감사 2] 일반 텍스트 모드 인쇄 지원
-    // CM6 가상 스크롤로 에디터 직접 인쇄 불가 → 인쇄 시 전체 텍스트를 프리뷰에 주입
+    let printTemporaryPlainFallback = false;
     window.addEventListener('beforeprint', () => {
-        if (!appData.markdownMode) {
+        const activeTab = getActiveTab();
+        const docText = cm ? cm.state.doc.toString() : '';
+        const isLargeUnforced = appData.markdownMode && docText.length > MAX_PREVIEW_CHARS && !(activeTab && forcedPreviewTabIds.has(activeTab.id));
+        if (!appData.markdownMode || isLargeUnforced) {
+            printTemporaryPlainFallback = true;
             preview.classList.remove('hidden');
-            // textContent 대신 pre 요소를 DOM으로 구성 (XSS 안전)
             const pre = document.createElement('pre');
-            pre.style.cssText = 'white-space: pre-wrap; font-family: var(--font-mono); font-size: 12px; line-height: 1.5;';
-            pre.textContent = cm.state.doc.toString();
+            pre.className = 'print-plain-fallback';
+            pre.textContent = docText;
             preview.textContent = '';
             preview.appendChild(pre);
+            return;
+        }
+        printTemporaryPlainFallback = false;
+        if (['dark', 'monokai', 'solarized-dark'].includes(appData.theme)) {
+            preview.querySelectorAll('.mermaid-rendered[data-mermaid-cache-key]').forEach((el) => {
+                const key = el.dataset.mermaidCacheKey;
+                const lightSvg = key ? mermaidSvgCache.get(`default:${key}`) : null;
+                if (lightSvg) {
+                    el.innerHTML = lightSvg;
+                    el.dataset.printSwapped = '1';
+                }
+            });
         }
     });
     window.addEventListener('afterprint', () => {
-        if (!appData.markdownMode) {
-            preview.classList.add('hidden');
-            preview.textContent = '';
+        if (printTemporaryPlainFallback) {
+            printTemporaryPlainFallback = false;
+            if (!appData.markdownMode) {
+                preview.classList.add('hidden');
+                preview.textContent = '';
+            } else {
+                updateMarkdownPreview();
+            }
+            return;
         }
+        preview.querySelectorAll('.mermaid-rendered[data-print-swapped="1"]').forEach((el) => {
+            const key = el.dataset.mermaidCacheKey;
+            const darkSvg = key ? mermaidSvgCache.get(`dark:${key}`) : null;
+            if (darkSvg) {
+                el.innerHTML = darkSvg;
+            }
+            delete el.dataset.printSwapped;
+        });
     });
 
-    // [v2.7.0] 파일 드래그&드롭 오픈 (File DropZone)
-    // [패치] 카운터 패턴으로 자식 요소 dragenter/dragleave 버블링에 의한 잔상 방지
+    // [v2.7.0 + TAB-F001 + TAB-F012] 파일 드래그&드롭 오픈 (탭 DnD와 충돌 방지)
     const contentArea = document.getElementById('content-area');
     let dragCounter = 0;
     document.addEventListener('dragenter', (e) => {
+        const types = e.dataTransfer && e.dataTransfer.types ? Array.from(e.dataTransfer.types) : [];
+        if (draggingTabId !== null || !types.includes('Files')) return;
         e.preventDefault();
         dragCounter++;
-        if (e.dataTransfer.types.includes('Files')) {
-            contentArea.classList.add('file-drop-active');
-        }
+        contentArea.classList.add('file-drop-active');
     });
     document.addEventListener('dragleave', (e) => {
-        dragCounter--;
-        if (dragCounter === 0) {
+        if (dragCounter === 0) return;
+        dragCounter = Math.max(0, dragCounter - 1);
+        if (dragCounter === 0 || (e.clientX <= 0 && e.clientY <= 0)) {
+            dragCounter = 0;
             contentArea.classList.remove('file-drop-active');
         }
     });
-    // dragover는 브라우저 기본 동작 방지 전용
-    document.addEventListener('dragover', (e) => e.preventDefault());
-    document.addEventListener('drop', async (e) => {
+    document.addEventListener('dragover', (e) => {
+        const types = e.dataTransfer && e.dataTransfer.types ? Array.from(e.dataTransfer.types) : [];
+        if (draggingTabId !== null || !types.includes('Files')) return;
         e.preventDefault();
-        e.stopPropagation(); // CodeMirror의 기본 파일 삽입 동작 원천 차단
-        dragCounter = 0; // 드롭 시 카운터 리셋
+    });
+    document.addEventListener('drop', async (e) => {
+        const types = e.dataTransfer && e.dataTransfer.types ? Array.from(e.dataTransfer.types) : [];
+        const hasFiles = types.includes('Files') || (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0);
+        if (draggingTabId !== null || !hasFiles) {
+            return;
+        }
+
+        e.preventDefault();
+        e.stopPropagation();
+        dragCounter = 0;
         contentArea.classList.remove('file-drop-active');
+        clearTabDragIndicators();
 
-        const items = e.dataTransfer.items;
-        if (!items || items.length === 0) return;
+        const rawItems = e.dataTransfer && e.dataTransfer.items ? Array.from(e.dataTransfer.items) : [];
+        const rawFilesFallback = (!rawItems.length && e.dataTransfer && e.dataTransfer.files)
+            ? Array.from(e.dataTransfer.files)
+            : [];
+        const snapshot = rawItems.length > 0
+            ? rawItems.filter((item) => item.kind === 'file').map((item) => ({
+                fallbackFile: item.getAsFile ? item.getAsFile() : null,
+                handlePromise: item.getAsFileSystemHandle ? item.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null)
+            }))
+            : rawFilesFallback.map((file) => ({
+                fallbackFile: file,
+                handlePromise: Promise.resolve(null)
+            }));
 
-        // [v3.0.1] 드래그&드롭 시 FileSystemFileHandle 획득
-        // getAsFileSystemHandle()이 지원되면 파일 위치를 기억하여
-        // Ctrl+S 시 동일 파일에 바로 덮어쓰기 가능 (Open과 동일 동작)
-        // 미지원 브라우저에서는 기존 FileReader fallback (handle=null)
-        const textExtensions = ['txt', 'md', 'markdown', 'js', 'ts', 'jsx', 'tsx', 'css', 'html', 'htm', 'xml', 'json', 'py', 'java', 'c', 'cpp', 'h', 'rs', 'go', 'rb', 'php', 'sh', 'bat', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'log', 'csv', 'sql', 'svg'];
+        if (snapshot.length === 0) return;
 
-        for (let i = 0; i < items.length; i++) {
-            const item = items[i];
-            if (item.kind !== 'file') continue;
-
-            // FileSystemFileHandle 획득 시도 (Chromium 86+)
-            let handle = null;
-            if (item.getAsFileSystemHandle) {
-                try {
-                    handle = await item.getAsFileSystemHandle();
-                    // 디렉토리가 드롭된 경우 무시
-                    if (handle.kind !== 'file') {
-                        handle = null;
-                        continue;
-                    }
-                } catch (err) {
-                    // 권한 거부 등 예외 시 fallback
-                    handle = null;
-                }
+        const loadedEntries = (await Promise.all(snapshot.map(async (entry) => {
+            let handle = await entry.handlePromise;
+            if (handle && handle.kind !== 'file') {
+                return null;
             }
+            const file = handle ? await handle.getFile().catch(() => entry.fallbackFile) : entry.fallbackFile;
+            if (!file) return null;
 
-            // 파일 내용 읽기: handle이 있으면 handle.getFile(), 없으면 item.getAsFile()
-            const file = handle ? await handle.getFile() : item.getAsFile();
-            if (!file) continue;
-
-            const ext = file.name.split('.').pop().toLowerCase();
-            const isDotFile = file.name.startsWith('.'); // .cursor, .gitignore 등 허용
-            const isNoExt = !file.name.includes('.');    // Makefile 등 허용
-
-            const isText = file.type.startsWith('text/') || textExtensions.includes(ext) || isDotFile || isNoExt;
+            const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+            const isDotFile = file.name.startsWith('.');
+            const isNoExt = !file.name.includes('.');
+            const isText = (file.type && file.type.startsWith('text/')) || TEXT_EXTENSIONS.has(ext) || isDotFile || isNoExt;
             if (!isText) {
                 showStatus(`⚠️ ${file.name}: ${t('msg-text-only')}`);
-                continue;
+                return null;
             }
 
             const content = await file.text();
-            // handle 전달 → Ctrl+S 시 동일 파일에 바로 저장
-            addTab(file.name, content, 'text/plain', handle);
-            showStatus(`📂 ${file.name} 열림`);
+            return { name: file.name, content, handle: handle || null };
+        }))).filter(Boolean);
+
+        if (loadedEntries.length > 0) {
+            await addTabsBatch(loadedEntries);
+            const last = loadedEntries[loadedEntries.length - 1];
+            showStatus(tf('msg-file-opened-name', { name: last.name }));
         }
     }, true);
 
-    // Confirm Modal Events
+    // Confirm Modal Events (DBG-F006 + DBG-F010 + TAB-F008)
+    if (confirmBackdrop) {
+        confirmBackdrop.addEventListener('click', (e) => {
+            if (e.target === confirmBackdrop) {
+                pendingCloseTabId = null;
+                closeConfirmModal(true);
+            }
+        });
+    }
+
     document.getElementById('btn-confirm-save').addEventListener('click', async () => {
         if (pendingCloseTabId) {
-            document.getElementById('confirm-modal').classList.add('hidden');
-            if (appData.activeTabId !== pendingCloseTabId) {
-                switchTab(pendingCloseTabId);
+            const targetId = pendingCloseTabId;
+            pendingCloseTabId = null;
+            closeConfirmModal(false);
+            if (appData.activeTabId !== targetId) {
+                switchTab(targetId);
             }
-            try {
-                await handleSaveFile(false);
-                closeTab(pendingCloseTabId);
-                pendingCloseTabId = null;
-            } catch (e) {
-                console.warn("Save cancelled, tab will remain open.");
+            const saved = await handleSaveFile(false);
+            if (saved) {
+                closeTab(targetId);
             }
         }
     });
 
     document.getElementById('btn-confirm-discard').addEventListener('click', () => {
-        document.getElementById('confirm-modal').classList.add('hidden');
-        if (pendingCloseTabId) {
-            closeTab(pendingCloseTabId);
-            pendingCloseTabId = null;
+        const targetId = pendingCloseTabId;
+        pendingCloseTabId = null;
+        closeConfirmModal(false);
+        if (targetId) {
+            closeTab(targetId);
         }
     });
 
     document.getElementById('btn-confirm-cancel').addEventListener('click', () => {
-        document.getElementById('confirm-modal').classList.add('hidden');
         pendingCloseTabId = null;
+        closeConfirmModal(true);
     });
 }
 
@@ -1991,12 +3524,14 @@ function setupEventListeners() {
 // Custom Floating Search Controller
 // ==========================================
 function setupSearchController() {
+    if (searchControllerBound) return;
+    searchControllerBound = true;
+
     const searchModal = document.getElementById('search-modal');
     const searchInput = document.getElementById('search-input');
     const replaceInput = document.getElementById('replace-input');
     const searchStatus = document.getElementById('search-status');
 
-    // Override default Ctrl+F
     document.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
             e.preventDefault();
@@ -2006,13 +3541,11 @@ function setupSearchController() {
         }
     });
 
-    // Close Button
     document.getElementById('btn-search-close').addEventListener('click', () => {
         searchModal.classList.add('hidden');
-        cm.focus();
+        if (cm) cm.focus();
     });
 
-    // Core Search Execution (using CM6 SearchCursor)
     window.searchLastQuery = null;
     window.searchMatchIndex = -1;
     window.searchAllMatches = [];
@@ -2030,7 +3563,7 @@ function setupSearchController() {
             window.searchLastQuery = query;
 
             if (window.searchAllMatches.length === 0) {
-                searchStatus.textContent = i18nDict[appData.uiLang]['status-error'] || '결과 없음';
+                searchStatus.textContent = t('msg-search-no-results');
                 return;
             }
         }
@@ -2042,7 +3575,6 @@ function setupSearchController() {
             idx = window.searchAllMatches.findIndex(m => m.from >= pos) - 1;
             if (idx < 0) idx = window.searchAllMatches.length - 1;
         } else {
-            // Find next strict
             idx = window.searchAllMatches.findIndex(m => m.from > pos);
             if (idx === -1) idx = 0;
         }
@@ -2065,7 +3597,6 @@ function setupSearchController() {
         if (e.key === 'Escape') document.getElementById('btn-search-close').click();
     });
 
-    // Replace Logic
     document.getElementById('btn-replace').addEventListener('click', () => {
         const activeTab = appData.tabs.find(t => t.id === appData.activeTabId);
         if (activeTab && activeTab.readonly) { showStatus(t('msg-readonly-locked')); return; }
@@ -2082,8 +3613,8 @@ function setupSearchController() {
                 selection: { anchor: mainSel.from, head: mainSel.from + replacement.length },
                 scrollIntoView: true
             });
-            searchStatus.textContent = i18nDict[appData.uiLang]['status-ready'] || '변경됨';
-            window.searchLastQuery = null; // force fresh search next time
+            searchStatus.textContent = t('msg-replaced-one');
+            window.searchLastQuery = null;
         } else {
             doSearch(false);
         }
@@ -2117,106 +3648,209 @@ function setupSearchController() {
                 selection: EditorSelection.create(ranges),
                 scrollIntoView: true
             });
-            searchStatus.textContent = `${window.searchAllMatches.length}개 변경됨`;
+            searchStatus.textContent = tf('msg-replaced-count', { count: window.searchAllMatches.length });
             window.searchLastQuery = null;
         } else {
-            searchStatus.textContent = i18nDict[appData.uiLang]['status-error'] || '결과 없음';
+            searchStatus.textContent = t('msg-search-no-results');
         }
     });
 
-    // Handle Escape Key anywhere to close modal
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && !searchModal.classList.contains('hidden')) {
             searchModal.classList.add('hidden');
             searchStatus.textContent = '';
-            cm.focus(); // Return focus to editor
+            if (cm) cm.focus();
         }
     });
 }
 
 // [v2.2.0] 앱 초기화 함수
-async function initApp() {
-    // localforage 설정 (IndexedDB 식별용)
-    localforage.config({
-        name: 'WebMemoPro',
-        storeName: 'workspace_data'
-    });
+async function initApp(options = {}) {
+    const { skipStorageLoad = false } = options;
 
-    // [v2.2.0] marked.js 전역 옵션 설정
-    // breaks: true → 싱글 줄바꿈(\n)을 <br>로 변환하여 에디터 줄바꿈이 프리뷰에 즉시 반영되도록 함
-    // gfm: true → GitHub Flavored Markdown 사양 적용 (테이블, 취소선, 자동 링크 등)
-    // 이전에는 기본값(breaks: false)으로 인해 # 제목 앞뒤 줄바꿈이 무시되어
-    // 제목이 본문과 합쳐져 보이거나, ---가 Setext 헤딩으로 오인되는 문제가 발생함
-    marked.setOptions({
-        breaks: true,
-        gfm: true
-    });
+    runtimeAdapters.storageAdapter.ensureInstance();
 
-    // [v3.0.0] Mermaid.js 초기화 (다이어그램 렌더링 엔진)
-    // startOnLoad: false → 자동 렌더링 방지 (updateMarkdownPreview에서 수동 제어)
-    // securityLevel: 'loose' — classDef/subgraph 스타일링 허용 (DOMPurify 2차 살균으로 XSS 방어)
-    if (typeof mermaid !== 'undefined') {
-        const isDark = ['dark', 'monokai', 'solarized-dark'].includes(appData.theme);
-        mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: 'loose',
-            theme: isDark ? 'dark' : 'default',
-            fontFamily: "'Inter', sans-serif",
-            // quadrantChart 라벨-선 겹침 방지 (Inter 폰트 메트릭 보상)
-            quadrantChart: {
-                quadrantTextTopPadding: 15,
-                xAxisLabelPadding: 20,
-                yAxisLabelPadding: 20,
-                quadrantPadding: 10,
-                titlePadding: 15
-            }
+    if (typeof marked !== 'undefined') {
+        marked.setOptions({
+            breaks: true,
+            gfm: true
         });
     }
 
-    // [5차 감사 3] DOMPurify 보안 훅 1회 등록 (앱 생명주기 동안 자동 적용)
-    // target="_blank" 링크에 rel="noopener noreferrer" 자동 부여하여
-    // window.opener 취약점을 통한 외부 페이지 조작 공격 방지
-    // 이전: updateMarkdownPreview()마다 addHook/removeHook → 메모리 누수 위험
-    DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-        if (node.tagName === 'A' && node.getAttribute('target') === '_blank') {
-            node.setAttribute('rel', 'noopener noreferrer');
-        }
-    });
+    configureMermaidForTheme(appData.theme);
 
-    await loadFromStorage();
+    // [5차 감사 3 / GAP-10 / SEC-F010] DOMPurify 보안 훅 생명주기 1회만 등록
+    if (typeof DOMPurify !== 'undefined' && !purifyHookRegistered) {
+        DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+            if (node.tagName && node.tagName.toUpperCase() === 'A') {
+                const href = (node.getAttribute('href') || '').trim();
+                if (href && !href.startsWith('#')) {
+                    node.setAttribute('target', '_blank');
+                    node.setAttribute('rel', 'noopener noreferrer');
+                }
+            }
+        });
+        purifyHookRegistered = true;
+        purifyHookCount++;
+    }
+
+    if (!skipStorageLoad) {
+        await loadFromStorage();
+    }
     initCodeMirror();
 
-    // 설정 적용
-    setTheme(appData.theme);
+    // 순수 시각 헬퍼 적용 (초기화 중 불필요한 saveToStorage 방지)
+    applyThemeVisual(appData.theme, { rerenderMarkdown: false });
     themeSelect.value = appData.theme;
-    setFontSize(appData.fontSize);
+    applyFontSizeVisual(appData.fontSize);
 
     // UI 언어 적용
     applyLanguage(appData.uiLang);
 
-    if (appData.markdownMode) {
-        btnMarkdown.classList.add('active');
-        preview.classList.remove('hidden');
-    }
+    // 양방향 토글 UI 동기화 (IMP-F012 / DBG-F003 / TAB-F005)
+    syncMarkdownModeUI(getActiveTab());
 
-    // [v2.4.0] 저장된 Word Wrap 설정 복원
-    // IndexedDB에서 불러온 appData.wordWrap 값으로 토글 스위치 UI를 동기화
     const toggleWordwrap = document.getElementById('toggle-wordwrap');
-    if (toggleWordwrap && appData.wordWrap) {
-        toggleWordwrap.checked = true;
+    if (toggleWordwrap) {
+        toggleWordwrap.checked = !!appData.wordWrap;
+    }
+    const toggleVim = document.getElementById('toggle-vim');
+    if (toggleVim) {
+        toggleVim.checked = !!appData.vimMode;
     }
 
     renderTabs();
     loadActiveTabContent();
 }
 
+function registerServiceWorker() {
+    if (
+        'serviceWorker' in navigator &&
+        (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+    ) {
+        navigator.serviceWorker.register('./sw.js')
+            .then(() => console.log('[PWA] Service Worker 등록 완료'))
+            .catch((err) => console.warn('[PWA] SW 등록 실패:', err));
+    }
+}
+
+function showBootError(err) {
+    lastBootError = err ? String(err.message || err) : 'Unknown error';
+    const banner = document.getElementById('boot-error');
+    const msgEl = document.getElementById('boot-error-msg');
+    const retryBtn = document.getElementById('btn-boot-retry');
+    if (msgEl) msgEl.textContent = t('msg-boot-failed');
+    if (retryBtn) retryBtn.textContent = t('btn-boot-retry');
+    if (banner) banner.classList.remove('hidden');
+    if (statusMsgEl) statusMsgEl.textContent = t('status-error');
+    if (retryBtn && !bootRetryBound) {
+        bootRetryBound = true;
+        retryBtn.addEventListener('click', () => bootstrap());
+    }
+}
+
+function hideBootError() {
+    lastBootError = null;
+    const banner = document.getElementById('boot-error');
+    if (banner) banner.classList.add('hidden');
+}
+
 // Start Application Lifecycle
 async function bootstrap() {
-    await loadCM6();
-    await initApp();
-    setupEventListeners();
-    setupSearchController();
+    try {
+        hideBootError();
+        await loadCM6();
+        await initApp();
+        setupEventListeners();
+        setupSearchController();
+        registerServiceWorker();
+    } catch (err) {
+        console.error('Bootstrap failed:', err);
+        showBootError(err);
+    }
 }
+
+// Thin Diagnostics & Test Seam (DBG-F009 / XPF-F004)
+window.WebMemo = {
+    getDiagnostics() {
+        return {
+            saveInFlight: !!saveInFlight,
+            saveQueued: !!saveQueued,
+            saveCycleCount,
+            pendingEmergencyOffer,
+            lastStorageError,
+            lastBootError,
+            purifyHookRegistered,
+            purifyHookCount,
+            activeDriver: runtimeAdapters.storageAdapter.driver ? runtimeAdapters.storageAdapter.driver() : null,
+            visibilityState: runtimeAdapters.lifecycleAdapter.getVisibilityState(),
+            tabCount: appData.tabs.length,
+            activeTabId: appData.activeTabId,
+            uiLang: appData.uiLang,
+            fontSize: appData.fontSize,
+            theme: appData.theme,
+            markdownMode: !!appData.markdownMode,
+            wordWrap: !!appData.wordWrap,
+            vimMode: !!appData.vimMode,
+            renderToken,
+            hasPendingSaveTimer: !!window.saveTimer
+        };
+    },
+    getStateSnapshot() {
+        return buildPersistableState(true);
+    },
+    getAppData() {
+        return appData;
+    },
+    getEditor() {
+        return cm;
+    },
+    flushPendingSave,
+    enqueueSave,
+    setAdaptersForTest(overrides = {}) {
+        const base = createDefaultAdapters();
+        runtimeAdapters = {
+            storageAdapter: overrides.storageAdapter ? { ...base.storageAdapter, ...overrides.storageAdapter } : runtimeAdapters.storageAdapter,
+            lifecycleAdapter: overrides.lifecycleAdapter ? { ...base.lifecycleAdapter, ...overrides.lifecycleAdapter } : runtimeAdapters.lifecycleAdapter,
+            downloadAdapter: overrides.downloadAdapter ? { ...base.downloadAdapter, ...overrides.downloadAdapter } : runtimeAdapters.downloadAdapter,
+            confirmAdapter: overrides.confirmAdapter ? { ...base.confirmAdapter, ...overrides.confirmAdapter } : runtimeAdapters.confirmAdapter
+        };
+    },
+    resetAdaptersForTest() {
+        runtimeAdapters = createDefaultAdapters();
+        saveCycleCount = 0;
+        pendingEmergencyOffer = false;
+        lastStorageError = null;
+        hideRecoveryBanner();
+    },
+    helpers: {
+        sanitizeWorkspaceData,
+        classifyStorageError,
+        isDefaultTabTitle,
+        isUntouchedEmptyDefaultTab,
+        createTabId,
+        preprocessMermaidCJK,
+        sanitizeMermaidDirectives,
+        extractSourceHeadings,
+        extractMathAndCodeForPreview
+    },
+    actions: {
+        initApp,
+        applyLanguage,
+        setFontSize,
+        setTheme,
+        addTab,
+        addTabsBatch,
+        switchTab,
+        requestCloseTab,
+        closeTab,
+        undoCloseTab,
+        openConfirmModal,
+        closeConfirmModal,
+        handleSaveFile,
+        updateMarkdownPreview
+    }
+};
 
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', bootstrap);

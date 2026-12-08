@@ -6,6 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#0078d4">
     <meta name="description" content="Zero-Install Local Notepad with CodeMirror 6, Vim, Mermaid, KaTeX">
+    <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://esm.sh; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net https://unpkg.com data:; img-src 'self' data: blob:; connect-src 'self' https://esm.sh https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com https://fonts.gstatic.com; object-src 'none'; base-uri 'self';">
     <title>WebMemo Pro</title>
     <!-- [v3.0.0] PWA Manifest -->
     <link rel="manifest" href="manifest.json">
@@ -22,8 +24,8 @@
         integrity="sha384-b5hg04N6F0rvyz1a/GVoPPY0JcqGTARCmEuFCqwQKX3zq7LsxhV+n+6Ykh2pQOCH"
         crossorigin="anonymous"></script>
     <!-- DOMPurify (for Markdown XSS Protection) -->
-    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.8/dist/purify.min.js"
-        integrity="sha384-vdScihEZCfbPnBQf+lc7LgXUdJVYyhC3yWHUW5C5P5GpHRqVnaM6HJELJxT6IqwM"
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js"
+        integrity="sha384-0wW2WsM7JTc/TTsxe+kNSzU+dvZH64ADzDeTAofsegjyZ0zHFqR13c2PNlRYidAV"
         crossorigin="anonymous"></script>
 
     <!-- [v3.0.0] Mermaid.js (다이어그램 렌더링) -->
@@ -35,13 +37,13 @@
 
     <!-- [v3.0.0] KaTeX (수학 공식 렌더링) -->
     <!-- LaTeX 구문의 수학 공식을 고속 렌더링 (MathJax 대비 100배 빠름) -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.28/dist/katex.min.css"
-        integrity="sha384-Wsr4Nh3yrvMf2KCebJchRJoVo1gTU6kcP05uRSh5NV3sj9+a8IomuJoQzf3sMq4T" crossorigin="anonymous">
-    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.28/dist/katex.min.js"
-        integrity="sha384-+W9OcrYK2/bD7BmUAk+xeFAyKp0QjyRQUCxeU31dfyTt/FrPsUgaBTLLkVf33qWt" crossorigin="anonymous"
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css"
+        integrity="sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG" crossorigin="anonymous">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js"
+        integrity="sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE" crossorigin="anonymous"
         defer></script>
-    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.28/dist/contrib/auto-render.min.js"
-        integrity="sha384-hCXGrW6PitJEwbkoStFjeJxv+fSOOQKOPbJxSfM6G5sWZjAyWhXiTIIAmQqnlLlh" crossorigin="anonymous"
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js"
+        integrity="sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz" crossorigin="anonymous"
         defer></script>
 
     <!-- localForage (IndexedDB Wrapper for large capacity) -->
@@ -56,8 +58,10 @@
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
         rel="stylesheet">
 
-    <!-- Phosphor Icons (버전 2.1.1 고정) -->
-    <script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+    <!-- Phosphor Icons (버전 2.1.1 고정, 정적 CSS + SRI) -->
+    <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css"
+        integrity="sha384-6p9AefaqUhEVheRlj1mpAkbngHXy9mbYMrIdcIt4Jlc9lOLIablJq3bBsLOjGwZ7"
+        crossorigin="anonymous">
 </head>
 
 <body data-theme="white">
@@ -141,12 +145,17 @@
                 </div>
                 <div class="divider"></div>
                 <button id="btn-markdown" class="toggle-btn" title="마크다운 모드 전환 (Ctrl+M)">
-                    <i class="ph ph-markdown-logo"></i>
+                    <i class="ph ph-markdown-logo" aria-hidden="true"></i>
                     <span id="label-markdown">Markdown</span>
+                </button>
+                <button id="btn-toc-toggle" class="toggle-btn hidden" title="목차 패널 토글" aria-label="목차 패널 토글"
+                    aria-expanded="true">
+                    <i class="ph ph-list-bullets" aria-hidden="true"></i>
+                    <span id="label-toc-toggle">TOC</span>
                 </button>
                 <!-- [v2.4.0] Word Wrap 슬라이딩 토글 스위치 -->
                 <div class="divider"></div>
-                <div class="wrap-toggle-container" title="자동 줄바꿈 (Word Wrap)">
+                <div id="wrap-toggle-container" class="wrap-toggle-container" title="자동 줄바꿈 (Word Wrap)">
                     <span id="label-wordwrap" class="wrap-toggle-label">Wrap</span>
                     <label class="toggle-switch" for="toggle-wordwrap">
                         <input type="checkbox" id="toggle-wordwrap" aria-label="Word Wrap Toggle">
@@ -154,8 +163,8 @@
                     </label>
                 </div>
                 <!-- [v2.8.0] Vim 모드 슬라이딩 토글 스위치 -->
-                <div class="wrap-toggle-container" title="Vim 모드 (Terminal-style Editing)">
-                    <i class="ph ph-keyboard" style="font-size: 16px; color: var(--text-muted);"></i>
+                <div id="vim-toggle-container" class="wrap-toggle-container" title="Vim 모드 (Terminal-style Editing)">
+                    <i class="ph ph-keyboard vim-toggle-icon"></i>
                     <span id="label-vim" class="wrap-toggle-label">Vim</span>
                     <label class="toggle-switch" for="toggle-vim">
                         <input type="checkbox" id="toggle-vim" aria-label="Vim Mode Toggle">
@@ -166,41 +175,65 @@
         </header>
 
         <!-- Tab Bar -->
-        <nav class="tab-bar" id="tab-bar">
-            <div id="tab-container" class="tabs">
+        <nav class="tab-bar" id="tab-bar" aria-label="탭 막대">
+            <button id="btn-tab-scroll-left" class="tab-scroll-btn hidden" type="button" title="이전 탭 목록으로 스크롤"
+                aria-label="이전 탭 목록으로 스크롤">
+                <i class="ph ph-caret-left" aria-hidden="true"></i>
+            </button>
+            <div id="tab-container" class="tabs" role="tablist" aria-label="열린 문서 탭">
                 <!-- 탭 아이템 동적 생성 -->
             </div>
-            <button id="btn-add-tab" class="add-tab" title="새 탭">
-                <i class="ph ph-plus"></i>
+            <button id="btn-tab-scroll-right" class="tab-scroll-btn hidden" type="button" title="다음 탭 목록으로 스크롤"
+                aria-label="다음 탭 목록으로 스크롤">
+                <i class="ph ph-caret-right" aria-hidden="true"></i>
             </button>
-            <button id="btn-undo-tab" class="add-tab" title="방금 닫은 탭 복구 (Ctrl+Shift+T)">
-                <i class="ph ph-arrow-counter-clockwise"></i>
+            <button id="btn-add-tab" class="add-tab" type="button" title="새 탭" aria-label="새 탭">
+                <i class="ph ph-plus" aria-hidden="true"></i>
+            </button>
+            <button id="btn-undo-tab" class="add-tab" type="button" title="방금 닫은 탭 복구 (Ctrl+Shift+T)"
+                aria-label="방금 닫은 탭 복구 (Ctrl+Shift+T)">
+                <i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>
             </button>
         </nav>
+
+        <!-- Foreground-only Storage Recovery Banner (DBG-F001) -->
+        <div id="recovery-banner" class="recovery-banner hidden" role="alert">
+            <span id="recovery-banner-msg">브라우저 저장소 저장에 실패했습니다. 재시도하거나 JSON 백업을 다운로드하세요.</span>
+            <div class="recovery-banner-actions">
+                <button id="btn-recovery-retry" class="recovery-btn recovery-btn-primary">재시도</button>
+                <button id="btn-recovery-download" class="recovery-btn">JSON 백업 다운로드</button>
+                <button id="btn-recovery-dismiss" class="recovery-btn">닫기</button>
+            </div>
+        </div>
 
         <!-- Editor & Preview Area -->
         <main class="content-area" id="content-area">
             <div class="editor-wrapper">
-                <textarea id="editor" style="display:none;"></textarea>
+                <div id="boot-error" class="boot-error hidden" role="alert">
+                    <span id="boot-error-msg">에디터 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요.</span>
+                    <button id="btn-boot-retry" class="recovery-btn recovery-btn-primary">다시 시도</button>
+                </div>
+                <textarea id="editor" class="editor-fallback-textarea"></textarea>
 
                 <!-- Custom Floating Search Modal -->
-                <div id="search-modal" class="search-modal hidden">
+                <div id="search-modal" class="search-modal hidden" role="dialog" aria-labelledby="search-title">
                     <div class="search-header">
                         <span id="search-title">찾기 / 바꾸기</span>
-                        <button id="btn-search-close" class="icon-btn"><i class="ph ph-x"></i></button>
+                        <button id="btn-search-close" class="icon-btn" type="button" aria-label="닫기"><i
+                                class="ph ph-x" aria-hidden="true"></i></button>
                     </div>
                     <div class="search-body">
                         <div class="search-row">
                             <input type="text" id="search-input" placeholder="검색어 입력...">
-                            <button id="btn-search-prev" class="icon-btn" title="이전 찾기"><i
-                                    class="ph ph-arrow-up"></i></button>
-                            <button id="btn-search-next" class="icon-btn" title="다음 찾기"><i
-                                    class="ph ph-arrow-down"></i></button>
+                            <button id="btn-search-prev" class="icon-btn" type="button" title="이전 찾기"
+                                aria-label="이전 찾기"><i class="ph ph-arrow-up" aria-hidden="true"></i></button>
+                            <button id="btn-search-next" class="icon-btn" type="button" title="다음 찾기"
+                                aria-label="다음 찾기"><i class="ph ph-arrow-down" aria-hidden="true"></i></button>
                         </div>
                         <div class="search-row">
                             <input type="text" id="replace-input" placeholder="바꿀 내용...">
-                            <button id="btn-replace" title="바꾸기">바꾸기</button>
-                            <button id="btn-replace-all" title="모두 바꾸기">모두</button>
+                            <button id="btn-replace" type="button" title="바꾸기">바꾸기</button>
+                            <button id="btn-replace-all" type="button" title="모두 바꾸기">모두</button>
                         </div>
                         <div class="search-info">
                             <span id="search-status"></span>
@@ -208,30 +241,29 @@
                     </div>
                 </div>
 
-                <!-- Confirm Close Modal -->
-                <div id="confirm-modal" class="search-modal hidden"
-                    style="padding: 16px; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); z-index: 2000;">
-                    <p id="confirm-msg"
-                        style="margin-top: 0; margin-bottom: 20px; font-size: 14px; text-align: center; color: var(--text-main); line-height: 1.5;">
-                        저장하지 않은 변경사항이 있습니다.<br>저장하시겠습니까?
-                    </p>
-                    <div style="display: flex; gap: 8px; justify-content: center;">
-                        <button id="btn-confirm-save"
-                            style="flex: 1; padding: 8px; background: var(--accent); color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 13px;">저장</button>
-                        <button id="btn-confirm-discard"
-                            style="flex: 1; padding: 8px; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 13px;">저장
-                            안함</button>
-                        <button id="btn-confirm-cancel"
-                            style="flex: 1; padding: 8px; background: var(--bg-hover); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer; font-size: 13px;">닫기
-                            취소</button>
-                    </div>
-                </div>
-
             </div>
-            <div id="preview" class="markdown-preview hidden"></div>
+            <div id="panel-resizer" class="panel-resizer hidden" role="separator" aria-orientation="vertical"
+                aria-label="에디터와 미리보기 크기 조절" tabindex="0"></div>
+            <div id="preview" class="markdown-preview hidden" tabindex="0" role="region"
+                aria-label="마크다운 미리보기"></div>
             <!-- [v2.7.0] 마크다운 Floating TOC -->
-            <nav id="md-toc" class="md-toc hidden"></nav>
+            <nav id="md-toc" class="md-toc hidden" aria-label="목차"></nav>
         </main>
+
+        <!-- Confirm Close Modal Backdrop (TAB-F008 / TAB-F014) -->
+        <div id="confirm-backdrop" class="modal-backdrop hidden">
+            <div id="confirm-modal" class="confirm-modal hidden" role="dialog" aria-modal="true"
+                aria-labelledby="confirm-msg">
+                <p id="confirm-msg" class="confirm-msg">
+                    저장하지 않은 변경사항이 있습니다.<br>저장하시겠습니까?
+                </p>
+                <div class="confirm-actions">
+                    <button id="btn-confirm-save" class="confirm-btn confirm-btn-save" type="button">저장</button>
+                    <button id="btn-confirm-discard" class="confirm-btn confirm-btn-discard" type="button">저장 안함</button>
+                    <button id="btn-confirm-cancel" class="confirm-btn confirm-btn-cancel" type="button">닫기 취소</button>
+                </div>
+            </div>
+        </div>
 
         <!-- Status Bar -->
         <footer class="status-bar" id="status-bar">
@@ -248,18 +280,10 @@
     </div>
 
     <!-- Hidden Input for Backup -->
-    <input type="file" id="restore-input" accept=".json" style="display: none;">
+    <input type="file" id="restore-input" accept=".json" class="hidden-file-input">
 
-    <!-- Logic (Dynamic Import workaround for offline double-click) -->
+    <!-- Logic (Dynamic Import workaround for offline double-click; SW registration handled in app.js) -->
     <script src="app.js"></script>
-    <!-- [v3.0.0] PWA Service Worker 등록 (HTTPS에서만 활성화, file://에서는 무시) -->
-    <script>
-        if ('serviceWorker' in navigator && location.protocol === 'https:') {
-            navigator.serviceWorker.register('./sw.js')
-                .then(() => console.log('[PWA] Service Worker 등록 완료'))
-                .catch((err) => console.warn('[PWA] SW 등록 실패:', err));
-        }
-    </script>
 </body>
 
 </html>

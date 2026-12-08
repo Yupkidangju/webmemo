@@ -45,13 +45,21 @@
     <h1>🇰🇷 WebMemo Pro 개인정보처리방침</h1>
 
     <p><strong>1. 개인정보 수집 및 이용</strong><br>
-        WebMemo Pro는 서버 없이 사용자의 기기에서 100% 오프라인으로 동작하는 로컬 네이티브 애플리케이션입니다. 당사(YupSoft)는 사용자의 어떠한 개인정보, 앱 사용 기록, 문서 내용도 수집,
-        저장, 또는 외부로 전송하지 않습니다.</p>
+        WebMemo Pro는 개발사(YupSoft)의 백엔드 서버 없이 사용자의 기기에서 동작하는 로컬 우선(Local-First) 웹 애플리케이션입니다. 당사(YupSoft)는 사용자의 어떠한 개인정보, 앱 사용
+        기록, 문서 내용도 수집, 저장, 또는 당사 서버로 외부 전송하지 않습니다.</p>
 
     <p><strong>2. 데이터 저장 방식</strong><br>
-        사용자가 작성한 모든 데이터와 앱 설정은 전적으로 브라우저의 로컬 스토리지(IndexedDB) 및 사용자의 로컬 하드 드라이브에만 안전하게 보관됩니다.</p>
+        사용자가 작성한 모든 문서 내용, 탭 상태, 앱 설정 및 자동 리비전 스냅샷은 전적으로 브라우저의 로컬 저장소(IndexedDB) 및 사용자의 로컬 하드 드라이브에만 보관됩니다.</p>
 
-    <p><strong>3. 문의처</strong><br>
+    <p><strong>3. 제3자 CDN 정적 리소스 요청 안내</strong><br>
+        최초 실행(`file://` 포함), 온라인 PWA 갱신, 그리고 편집 파일의 구문 강조 언어 모듈을 동적으로 불러올 때 브라우저는 아래 제3자 정적 자산/ESM CDN 서버로 표준 HTTP 요청(IP 주소,
+        User-Agent, 요청 리소스 URL 등 표준 네트워크 메타데이터 포함 가능)을 전송합니다. 문서 본문이나 개인정보는 어떠한 경우에도 전송되지 않습니다.<br>
+        - 에디터/언어 모듈: <code>esm.sh</code><br>
+        - 마크다운/살균/다이어그램/수식/저장소 라이브러리: <code>cdn.jsdelivr.net</code>, <code>cdnjs.cloudflare.com</code><br>
+        - UI 아이콘 및 폰트: <code>unpkg.com</code>, <code>fonts.googleapis.com</code>, <code>fonts.gstatic.com</code><br>
+        HTTPS 또는 <code>localhost</code> 환경에서는 Service Worker 캐싱 후 오프라인에서도 캐시된 자산으로 동작합니다.</p>
+
+    <p><strong>4. 문의처</strong><br>
         본 개인정보처리방침과 관련하여 궁금한 점이 있으시면 아래의 연락처로 문의해 주시기 바랍니다.<br>
         이메일: yupkidangju@gmail.com</p>
 
@@ -60,19 +68,31 @@
     <h1>🇺🇸 Privacy Policy</h1>
 
     <p><strong>1. Data Collection</strong><br>
-        WebMemo Pro is a 100% offline, local-native application that runs entirely on the user's device without any
-        server. YupSoft does not collect, store, or transmit any personal information, usage data, or document content.
-    </p>
+        WebMemo Pro is a local-first web application that runs on the user's device without any YupSoft backend server.
+        YupSoft does not collect, store, or transmit any personal information, usage telemetry, or document content to
+        YupSoft servers.</p>
 
     <p><strong>2. Data Storage</strong><br>
-        All user-created data and app settings are stored exclusively in the browser's local storage (IndexedDB) and the
-        user's local hard drive.</p>
+        All user-created documents, tab states, application settings, and automatic revision snapshots are stored
+        exclusively in the browser's local storage (IndexedDB) and on the user's local hard drive.</p>
 
-    <p><strong>3. Contact</strong><br>
+    <p><strong>3. Third-Party CDN Asset Requests</strong><br>
+        On initial launch (including <code>file://</code> execution), online PWA updates, and on-demand syntax
+        highlighting module loading, your browser sends standard HTTP requests (which may include standard network
+        metadata such as IP address, User-Agent, and requested asset URL, but never document contents) to the following
+        third-party static CDN / ESM providers:<br>
+        - Editor &amp; language modules: <code>esm.sh</code><br>
+        - Markdown, sanitizer, diagram, math, and storage libraries: <code>cdn.jsdelivr.net</code>,
+        <code>cdnjs.cloudflare.com</code><br>
+        - UI icons and fonts: <code>unpkg.com</code>, <code>fonts.googleapis.com</code>,
+        <code>fonts.gstatic.com</code><br>
+        Over HTTPS or <code>localhost</code>, assets are cached by the Service Worker for subsequent offline use.</p>
+
+    <p><strong>4. Contact</strong><br>
         If you have any questions regarding this privacy policy, please contact us at:<br>
         Email: yupkidangju@gmail.com</p>
 
-    <p><small>Last updated: February 23, 2026 | 최종 수정일: 2026년 2월 23일</small></p>
+    <p><small>Last updated: December 8, 2026 | 최종 수정일: 2026년 12월 8일</small></p>
 </body>
 
 </html>
